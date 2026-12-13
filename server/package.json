@@ -1,0 +1,6 @@
+{
+  "name": "calorie-diary-lab3-server", "version": "3.0.0", "private": true, "type": "module",
+  "engines": {"node": ">=22.13.0"},
+  "scripts": {"start": "node server.mjs", "demo": "node server.mjs --demo", "test": "node --test test.mjs"},
+  "dependencies": {"ws": "8.18.3"}
+}

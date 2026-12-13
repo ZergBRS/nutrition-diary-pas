@@ -1,0 +1,29 @@
+name: calorie_diary_lab3
+description: Дневник питания на Flutter. Лабораторная работа 3.
+publish_to: none
+version: 3.0.0+3
+environment:
+  sdk: '>=3.9.0 <4.0.0'
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  http: ^1.6.0
+  sqflite: ^2.4.6
+  path: ^1.9.1
+  uuid: ^4.6.0
+  connectivity_plus: ^7.3.2
+  flutter_secure_storage: ^11.2.0
+  workmanager: ^0.10.10
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  integration_test:
+    sdk: flutter
+  flutter_driver:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+  sqflite_common_ffi: ^2.4.7
+flutter:
+  uses-material-design: true
