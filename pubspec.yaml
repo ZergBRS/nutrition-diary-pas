@@ -16,6 +16,8 @@ dependencies:
   connectivity_plus: ^7.3.2
   flutter_secure_storage: ^11.2.0
   workmanager: ^0.10.10
+  image_picker: ^1.2.4
+  google_sign_in: ^7.2.0
 dev_dependencies:
   flutter_test:
     sdk: flutter

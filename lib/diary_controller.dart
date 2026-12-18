@@ -1,3 +1,4 @@
+import 'data/google_login.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -15,6 +16,45 @@ class DiaryController extends ChangeNotifier with WidgetsBindingObserver {
   final ApiClient api;
   final Credentials credentials;
   Session? session;
+  (DateTime, DateTime)? statisticsRange;
+  bool onboarding = false;
+  Map<String, dynamic> profile = {};
+  String get nickname =>
+      profile['nickname'] as String? ??
+      (session?.name == 'Гость' ? '' : session?.name ?? '');
+  Future<void> _profileFor(Session? s) async {
+    profile = {};
+    onboarding = false;
+    if (s == null) return;
+    onboarding = await store.setting('welcome:${s.owner}') == 'pending';
+    final raw = await credentials.storage.read(
+      key: 'personal-${base64Url.encode(utf8.encode(s.owner))}',
+    );
+    if (raw != null) profile = jsonDecode(raw) as Map<String, dynamic>;
+  }
+
+  Future<void> finishWelcome(Goals? target, Map<String, dynamic> values) async {
+    final s = session!;
+    if (target != null) await saveGoals(target);
+    if (session != s) return;
+    final key = 'personal-${base64Url.encode(utf8.encode(s.owner))}';
+    if (values.isEmpty) {
+      await credentials.storage.delete(key: key);
+    } else {
+      await credentials.storage.write(key: key, value: jsonEncode(values));
+    }
+    await store.setSetting('welcome:${s.owner}', 'done');
+    if (session != s) return;
+    profile = values;
+    onboarding = false;
+    notifyListeners();
+  }
+
+  Future<void> signInWithGoogle() async {
+    final result = await googleLogin(api, server);
+    if (result != null) await _activate(result.$1, result.$2);
+  }
+
   List<FoodEntry> entries = [];
   Goals goals = const Goals();
   int pending = 0, tab = 0;
@@ -41,6 +81,7 @@ class DiaryController extends ChangeNotifier with WidgetsBindingObserver {
     selectedDate = await store.setting('date') ?? selectedDate;
     tab = int.tryParse(await store.setting('tab') ?? '') ?? 0;
     session = await credentials.read();
+    await _profileFor(session);
     await reload();
     WidgetsBinding.instance.addObserver(this);
     _network = Connectivity().onConnectivityChanged.listen((results) {
@@ -86,7 +127,15 @@ class DiaryController extends ChangeNotifier with WidgetsBindingObserver {
     bool register,
   ) async {
     final s = await api.authenticate(server, email, password, name, register);
+    await _activate(s, register);
+  }
+
+  Future<void> _activate(Session s, bool created) async {
+    if (created) await store.setSetting('welcome:${s.owner}', 'pending');
+    await _profileFor(s);
     await credentials.write(s);
+    tab = 0;
+    selectedDate = dateKey(DateTime.now());
     session = s;
     await reload();
     _start();
@@ -97,6 +146,8 @@ class DiaryController extends ChangeNotifier with WidgetsBindingObserver {
     final old = session;
     await credentials.clear();
     session = null;
+    statisticsRange = null;
+    await _profileFor(null);
     _stop();
     status = 'Готово к работе';
     await reload();

@@ -70,6 +70,32 @@ void main() {
       // The shared connection belongs to the application; only tearDown closes it.
     },
   );
+  test('iOS worker closing leaves foreground meal saves available', () async {
+    final worker = await LocalStore.open(
+      factory: databaseFactoryFfi,
+      databasePath: '${directory.path}/diary.db',
+      privateConnection: true,
+    );
+    await worker.read('alice');
+    await worker.close();
+    expect(store.db.isOpen, isTrue);
+    const breakfast = FoodEntry(
+      id: 'b1',
+      name: 'Завтрак',
+      date: '2026-12-17',
+      meal: 'Завтрак',
+      calories: 87,
+      protein: 6,
+      fat: 6,
+      carbs: 7,
+    );
+    await store.save('alice', breakfast);
+    expect(
+      (await store.read('alice')).entries.single.toJson(),
+      breakfast.toJson(),
+    );
+    expect(await store.pending('alice'), hasLength(1));
+  });
   test('committed data and immutable FIFO operations survive reopen', () async {
     await store.save('alice', first);
     await store.save('alice', updated);

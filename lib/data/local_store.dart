@@ -11,6 +11,7 @@ class LocalStore {
   static Future<LocalStore> open({
     DatabaseFactory? factory,
     String? databasePath,
+    bool privateConnection = false,
   }) async {
     final f = factory ?? databaseFactory;
     final location =
@@ -19,6 +20,7 @@ class LocalStore {
     final db = await f.openDatabase(
       location,
       options: OpenDatabaseOptions(
+        singleInstance: !privateConnection,
         version: 1,
         onConfigure: (db) async {
           await db.rawQuery('PRAGMA journal_mode=WAL');

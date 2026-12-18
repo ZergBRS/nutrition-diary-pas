@@ -13,7 +13,9 @@ void callbackDispatcher() {
     WidgetsFlutterBinding.ensureInitialized();
     final session = await const Credentials().read();
     if (session == null) return true;
-    final store = await LocalStore.open();
+    // iOS can run this callback in the UI isolate. Closing a cached
+    // connection there also closes the foreground diary.
+    final store = await LocalStore.open(privateConnection: Platform.isIOS);
     final api = ApiClient();
     try {
       await SyncService(store, api).synchronize(session);
@@ -23,10 +25,7 @@ void callbackDispatcher() {
       return !e.retryable; // Authentication needs an interactive login.
     } finally {
       api.close();
-      // Android sqflite shares its cached native connection across engines.
-      // Closing it here invalidates the foreground handle. Keep that single
-      // connection for the process lifetime. iOS engines own their connection.
-      if (!Platform.isAndroid) await store.close();
+      if (Platform.isIOS) await store.close();
     }
   });
 }

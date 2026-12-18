@@ -27,19 +27,41 @@ class DiaryApp extends StatelessWidget {
     localizationsDelegates: GlobalMaterialLocalizations.delegates,
     theme: ThemeData(
       useMaterial3: true,
-      colorScheme: ColorScheme.fromSeed(
-        seedColor: const Color(0xFF356A4B),
-        brightness: Brightness.light,
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          minimumSize: const Size(0, 51),
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          textStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+        ),
       ),
-      scaffoldBackgroundColor: const Color(0xFFF6F5F0),
+      navigationBarTheme: const NavigationBarThemeData(
+        labelTextStyle: WidgetStatePropertyAll(
+          TextStyle(fontWeight: FontWeight.w600, fontSize: 11, color: ink),
+        ),
+      ),
+      colorScheme: ColorScheme.fromSeed(
+        seedColor: const Color(0xFF116451),
+        brightness: Brightness.light,
+        primary: green,
+        secondaryContainer: const Color(0xffdcefe5),
+        onSecondaryContainer: ink,
+        surface: mist,
+      ),
+      scaffoldBackgroundColor: mist,
       appBarTheme: const AppBarTheme(
-        backgroundColor: Color(0xFFF6F5F0),
+        backgroundColor: mist,
         centerTitle: false,
+        scrolledUnderElevation: 0,
+        foregroundColor: ink,
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: Colors.white,
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(17),
+          borderSide: const BorderSide(color: Color(0xffdbe5e0)),
+        ),
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(17)),
       ),
       cardTheme: CardThemeData(
         color: Colors.white,
@@ -52,6 +74,8 @@ class DiaryApp extends StatelessWidget {
       listenable: controller,
       builder: (context, _) => controller.session == null
           ? LoginPage(c: controller)
+          : controller.onboarding
+          ? WelcomePage(c: controller)
           : HomePage(c: controller),
     ),
   );

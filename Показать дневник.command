@@ -1,7 +1,7 @@
 #!/bin/zsh
 set -eu
 cd "${0:A:h}"
-export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH:$HOME/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/bin:/Applications/ChatGPT.app/Contents/Resources"
+export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH:/Applications/ChatGPT.app/Contents/Resources"
 sdk="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
 adb="$sdk/platform-tools/adb"
 emu="$sdk/emulator/emulator"
@@ -17,7 +17,10 @@ device=emulator-5580
 if "$adb" devices | grep -q "^$device"; then fail 'Эмулятор на порту 5580 уже работает.'; fi
 run=$(mktemp -d "${TMPDIR:-/tmp}/diary.XXXXXXXX")
 print "Журнал запуска в $run"
-HOST=127.0.0.1 PORT=3001 DB_PATH="$run/demo.sqlite" node server/server.mjs --demo >"$run/server.log" 2>&1 &
+umask 077
+dbdir="$HOME/Library/Application Support/DiaryPAS"
+mkdir -p "$dbdir"
+HOST=127.0.0.1 PORT=3001 DB_PATH="$dbdir/demo.sqlite" node server/server.mjs --demo >"$run/server.log" 2>&1 &
 srv=$!
 cleanup(){ kill "$srv" 2>/dev/null || true; if [[ -n "${epid:-}" ]] && kill -0 "$epid" 2>/dev/null; then kill "$epid" 2>/dev/null || true; fi; }
 trap cleanup EXIT
@@ -37,6 +40,6 @@ done
 ad shell input keyevent 82
 ad install -r Diary.apk || fail 'Не удалось установить APK. Нужен эмулятор ARM64.'
 ad shell am start -n ru.lgtu.pashentsev.calorie_diary_lab3/.MainActivity
-print 'Нажмите «Войти в демоаккаунт». Оставьте это окно открытым до конца показа.'
-print 'Закройте эмулятор для остановки сервера. Изменения в демонстрационной базе действуют только до конца сеанса.'
+print 'Откройте «Регистрация» или войдите в аккаунт. Оставьте это окно открытым до конца показа.'
+print 'Закройте эмулятор для остановки сервера. Учебные аккаунты и нормы сохранятся на Mac.'
 wait "$epid" || true

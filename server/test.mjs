@@ -86,3 +86,57 @@ test('REST, authorization, persistence, idempotency and scoped WebSocket events'
     });
   } finally { wsA?.terminate();wsB?.terminate();await app.close();rmSync(dir,{recursive:true,force:true}); }
 });
+
+import {analyze} from './ai.mjs';
+test('AI gateway only transmits the requested input and validates estimates',async()=>{
+ const example={calories:113,protein:4,fat:3,carbs:17.5,iron:0.6,fiber:2,vitaminC:null,advice:'Чай'};
+ for(const [request,answer] of [
+   [{action:'identify',photo:'data:image/jpeg;base64,/9j/2Q=='},{name:'Каша'}],
+   [{action:'estimate',text:'Каша',photo:'private'},example],
+   [{action:'consult',text:'Как приготовить кашу?'},{answer:'Варите на слабом огне.'}]
+ ]){
+  const send=async(url,options)=>{
+   assert.equal(url,'https://api.openai.com/v1/responses');
+   const body=JSON.parse(options.body);
+   assert.equal(body.store,false);
+   assert.equal(body.text.format.name,request.action);
+   assert.ok(!options.body.includes('private'));
+   return {ok:true,json:async()=>({output:[{content:[{type:'output_text',text:JSON.stringify(answer)}]}]})};
+  };
+  assert.deepEqual(await analyze(request,{key:'mock',send}),answer);
+ }
+ await assert.rejects(analyze({action:'estimate',text:'Каша'},{key:''}),{status:503});
+ await assert.rejects(analyze({action:'identify',photo:'https://example.com'},{key:'mock'}),{status:400});
+ await assert.rejects(analyze({action:'estimate',text:'Каша'},{key:'mock',send:async()=>({ok:true,json:async()=>({output:[{content:[{type:'output_text',text:'{}'}]}]})})}),{status:502});
+});
+test('AI endpoint requires authentication',async t=>{
+ const app=await createServer({dbPath:':memory:'});
+ t.after(()=>app.close());
+ await new Promise(r=>app.server.listen(0,'127.0.0.1',r));
+ const r=await fetch('http://127.0.0.1:'+app.server.address().port+'/ai',{method:'POST',body:'{}'});
+ assert.equal(r.status,401);
+});
+
+import {exchangeGoogle} from './firebase.mjs';
+test('Local registration requires no personal profile and accepts a repeat login',async t=>{
+ const app=await createServer({dbPath:':memory:'});
+ t.after(()=>app.close());
+ await new Promise(r=>app.server.listen(0,'127.0.0.1',r));
+ const post=async(path,email='guest@example.test')=>fetch('http://127.0.0.1:'+app.server.address().port+'/auth/'+path,{method:'POST',body:JSON.stringify({email,password:'TestPassword123'})});
+ const first=await (await post('register')).json();
+ assert.equal(first.created,true);
+ assert.equal(first.user.name,'');
+ const second=await (await post('login')).json();
+ assert.equal(second.created,false);
+ assert.equal(second.user.id,first.user.id);
+ assert.equal((await post('register','abc@firebase.invalid')).status,400);
+});
+test('Google login rejects unconfirmed identities and disabled configuration',async()=>{
+ const token='part.part.part';
+ await assert.rejects(exchangeGoogle(token,{key:''}),{status:503});
+ const opts=data=>({key:'test',send:async()=>({ok:true,json:async()=>data})});
+ const data={providerId:'google.com',localId:'u1',idToken:'test'};
+ assert.equal(await exchangeGoogle(token,opts(data)),'u1');
+ await assert.rejects(exchangeGoogle(token,opts({...data,needConfirmation:true})),{status:401});
+ await assert.rejects(exchangeGoogle(token,opts({...data,providerId:'password'})),{status:401});
+});

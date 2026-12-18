@@ -1,3 +1,5 @@
+import {exchangeGoogle} from './firebase.mjs';
+import { analyze } from './ai.mjs';
 import http from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { randomBytes, randomUUID, scrypt as scryptCallback, timingSafeEqual, createHash } from 'node:crypto';
@@ -59,9 +61,10 @@ export async function createServer({ dbPath = './data/diary.sqlite', demo = fals
       res.writeHead(status, { 'Content-Type':'application/json; charset=utf-8', 'Cache-Control':'no-store' });
       res.end(JSON.stringify(body));
     }
-    async function body() {
+    async function body(max=16384) {
+      req.setEncoding("utf8");
       let raw = ''; let size = 0;
-      for await (const chunk of req) { size += chunk.length; if (size > 16384) throw fail(413,'Слишком большой запрос'); raw += chunk; }
+      for await (const chunk of req) { size += Buffer.byteLength(chunk); if (size > max) throw fail(413,'Слишком большой запрос'); raw += chunk; }
       try { return JSON.parse(raw || '{}'); } catch { throw fail(400,'Некорректный JSON'); }
     }
     try {
@@ -73,24 +76,46 @@ export async function createServer({ dbPath = './data/diary.sqlite', demo = fals
         if (!limit || limit.until < Date.now()) { limit = { count:0,until:Date.now()+60000 }; attempts.set(key,limit); }
         if (++limit.count > 30) throw fail(429,'Слишком много попыток. Подождите минуту');
         const b = await body();
-        if (!text(b.email,3,100) || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(b.email) || !text(b.password,8,128)) throw fail(400,'Укажите email и пароль от 8 до 128 символов');
-        const email = b.email.trim().toLowerCase();
-        let u;
-        if (path === '/auth/register') {
-          if (!text(b.name,1,60)) throw fail(400,'Укажите имя от 1 до 60 символов');
-          u = await register(email,b.password,b.name.trim());
-        } else if (path === '/auth/login') {
-          const row = db.prepare('SELECT * FROM users WHERE email=?').get(email);
-          const computed = await scrypt(b.password,row?.salt || 'dummy',64);
-          if (!row || !timingSafeEqual(computed,Buffer.from(row.hash,'hex'))) throw fail(401,'Неверный email или пароль');
-          u = { id:row.id,email:row.email,name:row.name };
-        } else throw fail(404,'Маршрут не найден');
+        let u,created=false;
+        if(path==='/auth/google'){
+          const uid=await exchangeGoogle(b.idToken);
+          // Reserved namespace. A local account cannot claim this identity.
+          const alias=hashToken(uid)+'@firebase.invalid';
+          u=db.prepare('SELECT id,email,name FROM users WHERE email=?').get(alias);
+          if(!u){
+            u=await register(alias,randomBytes(40).toString('hex'),'');
+            created=true;
+          }
+        }else{
+          if (!text(b.email,3,100) || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(b.email) || !text(b.password,8,128)) throw fail(400,'Укажите email и пароль от 8 до 128 символов');
+          const email = b.email.trim().toLowerCase();
+          if(email.endsWith('@firebase.invalid')) throw fail(400,'Укажите другой адрес');
+          if (path === '/auth/register') {
+            if (b.name && !text(b.name,1,60)) throw fail(400,'Укажите имя от 1 до 60 символов');
+            u = await register(email,b.password,b.name?.trim() || '');
+            created=true;
+          } else if (path === '/auth/login') {
+            const row = db.prepare('SELECT * FROM users WHERE email=?').get(email);
+            const computed = await scrypt(b.password,row?.salt || 'dummy',64);
+            if (!row || !timingSafeEqual(computed,Buffer.from(row.hash,'hex'))) throw fail(401,'Неверный email или пароль');
+            u = { id:row.id,email:row.email,name:row.name };
+          } else throw fail(404,'Маршрут не найден');
+        }
         const token = randomBytes(32).toString('hex');
         db.prepare('INSERT INTO sessions VALUES(?,?,?)').run(hashToken(token),u.id,Date.now()+7*86400000);
-        return respond(path === '/auth/register' ? 201 : 200,{ token,user:u });
+        return respond(created ? 201 : 200,{ token,user:u,created });
       }
       const token = req.headers.authorization?.replace(/^Bearer /,'');
       const u = authenticate(token);
+      if(path==='/ai' && req.method==='POST'){
+        const id='ai:'+u.id;
+        for(const [bucket,max] of [[id,10],['ai:global',30]]){
+          let slot=attempts.get(bucket);
+          if(!slot||slot.until<Date.now()){slot={count:0,until:Date.now()+60000};attempts.set(bucket,slot);}
+          if(++slot.count>max)throw fail(429,'Слишком много запросов. Подождите минуту');
+        }
+        return respond(200,await analyze(await body(4000100)));
+      }
       if (path === '/auth/logout' && req.method === 'DELETE') {
         db.prepare('DELETE FROM sessions WHERE token=?').run(hashToken(token));
         for (const ws of sockets.clients) if (ws.tokenHash === hashToken(token)) ws.close(1008,'Logged out');

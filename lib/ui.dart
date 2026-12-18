@@ -1,9 +1,21 @@
+import 'nutrition.dart';
+import 'data/google_login.dart';
+import 'dart:io';
+import 'dart:ui' show ImageFilter;
+import 'dart:convert';
+import 'package:image_picker/image_picker.dart';
+import 'data/api_client.dart';
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 import 'data/models.dart';
 import 'diary_controller.dart';
 
-const green = Color(0xFF356A4B);
+part 'dashboard.dart';
+part 'welcome.dart';
+part 'statistics.dart';
+part 'assistant.dart';
+
+const green = Color(0xFF116451);
 
 class LoginPage extends StatefulWidget {
   final DiaryController c;
@@ -14,16 +26,13 @@ class LoginPage extends StatefulWidget {
 
 class _LoginPageState extends State<LoginPage> {
   final form = GlobalKey<FormState>();
-  final email = TextEditingController(),
-      password = TextEditingController(),
-      name = TextEditingController();
+  final email = TextEditingController(), password = TextEditingController();
   bool register = false, busy = false, hidden = true;
   String? error;
   @override
   void dispose() {
     email.dispose();
     password.dispose();
-    name.dispose();
     super.dispose();
   }
 
@@ -34,12 +43,7 @@ class _LoginPageState extends State<LoginPage> {
       error = null;
     });
     try {
-      await widget.c.authenticate(
-        email.text,
-        password.text,
-        name.text,
-        register,
-      );
+      await widget.c.authenticate(email.text, password.text, 'Гость', register);
     } catch (e) {
       if (mounted) setState(() => error = e.toString());
     } finally {
@@ -57,7 +61,20 @@ class _LoginPageState extends State<LoginPage> {
             padding: const EdgeInsets.all(28),
             shrinkWrap: true,
             children: [
-              const Icon(Icons.eco_rounded, size: 58, color: green),
+              Center(
+                child: Container(
+                  width: 90,
+                  height: 90,
+                  decoration: BoxDecoration(
+                    color: ink,
+                    borderRadius: BorderRadius.circular(30),
+                  ),
+                  child: const CustomPaint(
+                    painter: _Waves(),
+                    child: Icon(Icons.spa_rounded, size: 52, color: mint),
+                  ),
+                ),
+              ),
               const SizedBox(height: 18),
               Text(
                 'Дневник питания',
@@ -68,7 +85,7 @@ class _LoginPageState extends State<LoginPage> {
               ),
               const SizedBox(height: 10),
               const Text(
-                'Ваш рацион, цели и история\nв одном приложении',
+                'Ведите дневник по фото или вручную.\nСледите за балансом КБЖУ.',
                 textAlign: TextAlign.center,
                 style: TextStyle(color: Colors.black54, height: 1.5),
               ),
@@ -92,15 +109,22 @@ class _LoginPageState extends State<LoginPage> {
                 child: Column(
                   children: [
                     if (register) ...[
-                      TextFormField(
-                        key: const Key('name'),
-                        controller: name,
-                        decoration: const InputDecoration(labelText: 'Имя'),
-                        maxLength: 60,
-                        validator: (v) =>
-                            v!.trim().isEmpty ? 'Укажите имя' : null,
+                      const Text(
+                        'Для учебного показа используйте вымышленную почту и новый пароль. Сервер хранит адрес и хеш пароля. Подтверждение по почте не требуется.',
+                        style: TextStyle(fontSize: 13, height: 1.35),
                       ),
-                      const SizedBox(height: 12),
+                      TextButton.icon(
+                        key: const Key('demo-fill'),
+                        onPressed: busy
+                            ? null
+                            : () {
+                                email.text =
+                                    'demo-${DateTime.now().millisecondsSinceEpoch}@example.test';
+                                password.text = const Uuid().v4();
+                              },
+                        icon: const Icon(Icons.auto_awesome_outlined, size: 16),
+                        label: const Text('Заполнить тестовыми данными'),
+                      ),
                     ],
                     TextFormField(
                       key: const Key('email'),
@@ -171,6 +195,37 @@ class _LoginPageState extends State<LoginPage> {
                       ),
                     ),
                     const SizedBox(height: 10),
+                    if (googleEnabled) ...[
+                      OutlinedButton.icon(
+                        onPressed: busy
+                            ? null
+                            : () async {
+                                setState(() {
+                                  busy = true;
+                                  error = null;
+                                });
+                                try {
+                                  await widget.c.signInWithGoogle();
+                                } catch (e) {
+                                  if (mounted) {
+                                    setState(
+                                      () => error = e is ApiException
+                                          ? e.message
+                                          : 'Не удалось войти через Google',
+                                    );
+                                  }
+                                } finally {
+                                  if (mounted) setState(() => busy = false);
+                                }
+                              },
+                        icon: const Icon(Icons.account_circle_outlined),
+                        label: const Text('Продолжить с Google'),
+                      ),
+                      const Text(
+                        'При входе Google и Firebase обработают данные аккаунта.',
+                        style: TextStyle(fontSize: 12),
+                      ),
+                    ],
                     if (!register)
                       TextButton(
                         key: const Key('demo'),
@@ -267,10 +322,31 @@ class HomePage extends StatelessWidget {
   const HomePage({super.key, required this.c});
   @override
   Widget build(BuildContext context) => Scaffold(
+    extendBody: true,
     appBar: AppBar(
-      title: const Text(
-        'Дневник питания',
-        style: TextStyle(fontWeight: FontWeight.w700, fontSize: 21),
+      toolbarHeight: 70,
+      title: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            c.nickname.isEmpty ? 'Мой дневник' : 'Привет, ${c.nickname}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontWeight: FontWeight.w800,
+              fontSize: 23,
+              letterSpacing: -.6,
+              color: ink,
+            ),
+          ),
+          Text(
+            c.status,
+            key: const Key('sync-status'),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 11, color: Colors.black54),
+          ),
+        ],
       ),
       actions: [
         IconButton(
@@ -288,7 +364,15 @@ class HomePage extends StatelessWidget {
         PopupMenuButton<String>(
           key: const Key('menu'),
           onSelected: (value) async {
-            if (value == 'goals') {
+            if (value == 'profile') {
+              await Navigator.push<void>(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => WelcomePage(c: c, editing: true),
+                ),
+              );
+            }
+            if (value == 'goals' && context.mounted) {
               await goalsDialog(context, c);
             }
             if (value == 'logout' && context.mounted) {
@@ -317,105 +401,35 @@ class HomePage extends StatelessWidget {
             }
           },
           itemBuilder: (_) => const [
+            PopupMenuItem(value: 'profile', child: Text('Профиль и расчёт')),
             PopupMenuItem(value: 'goals', child: Text('Дневные нормы')),
             PopupMenuItem(value: 'logout', child: Text('Выйти из аккаунта')),
           ],
         ),
       ],
     ),
-    body: SafeArea(
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 720),
-          child: Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Text(
-                          'Привет, ${c.session!.name}',
-                          style: const TextStyle(fontWeight: FontWeight.w600),
-                        ),
-                        const Spacer(),
-                        Icon(
-                          Icons.circle,
-                          size: 8,
-                          color: c.realtime ? green : Colors.orange.shade700,
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          c.realtime ? 'На связи' : 'Ожидание сети',
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: Colors.black54,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      c.status,
-                      key: const Key('sync-status'),
-                      style: const TextStyle(
-                        fontSize: 11,
-                        color: Colors.black54,
-                      ),
-                    ),
-                    if (c.pending > 0)
-                      Text(
-                        'В очереди: ${c.pending}',
-                        key: const Key('pending'),
-                        style: TextStyle(
-                          color: Colors.orange.shade900,
-                          fontSize: 12,
-                        ),
-                      ),
-                  ],
-                ),
+    body: Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 720),
+        child: Column(
+          children: [
+            if (c.pending > 0)
+              Text('В очереди: ${c.pending}', key: const Key('pending')),
+            Expanded(
+              child: RefreshIndicator(
+                onRefresh: c.sync,
+                child: c.tab == 0
+                    ? diaryView(context)
+                    : c.tab == 1
+                    ? historyView(context)
+                    : statsView(context),
               ),
-              Expanded(
-                child: RefreshIndicator(
-                  onRefresh: c.sync,
-                  child: c.tab == 0
-                      ? diaryView(context)
-                      : c.tab == 1
-                      ? historyView(context)
-                      : statsView(context),
-                ),
-              ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     ),
-    bottomNavigationBar: NavigationBar(
-      selectedIndex: c.tab,
-      onDestinationSelected: c.selectTab,
-      destinations: const [
-        NavigationDestination(
-          key: Key('tab-diary'),
-          icon: Icon(Icons.restaurant_outlined),
-          selectedIcon: Icon(Icons.restaurant),
-          label: 'Дневник',
-        ),
-        NavigationDestination(
-          key: Key('tab-history'),
-          icon: Icon(Icons.calendar_month_outlined),
-          selectedIcon: Icon(Icons.calendar_month),
-          label: 'История',
-        ),
-        NavigationDestination(
-          key: Key('tab-stats'),
-          icon: Icon(Icons.bar_chart_outlined),
-          selectedIcon: Icon(Icons.bar_chart),
-          label: 'Статистика',
-        ),
-      ],
-    ),
+    bottomNavigationBar: dock(c),
   );
   List<FoodEntry> day(String d) => c.entries.where((e) => e.date == d).toList();
   double total(List<FoodEntry> entries, double Function(FoodEntry) read) =>
@@ -426,7 +440,7 @@ class HomePage extends StatelessWidget {
     return ListView(
       key: const Key('diary-list'),
       physics: const AlwaysScrollableScrollPhysics(),
-      padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
+      padding: const EdgeInsets.fromLTRB(18, 0, 18, 134),
       children: [
         Row(
           children: [
@@ -474,77 +488,27 @@ class HomePage extends StatelessWidget {
             ),
           ],
         ),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(22),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'ЭНЕРГИЯ ЗА ДЕНЬ',
-                  style: TextStyle(
-                    fontSize: 11,
-                    letterSpacing: 1.5,
-                    color: Colors.black54,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Text(
-                      formatNumber(kcal),
-                      key: const Key('day-calories'),
-                      style: const TextStyle(
-                        fontSize: 40,
-                        fontWeight: FontWeight.w700,
-                        color: green,
-                      ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 8, left: 8),
-                      child: Text(
-                        '/ ${formatNumber(c.goals.calories)} ккал',
-                        style: const TextStyle(color: Colors.black54),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(6),
-                  child: LinearProgressIndicator(
-                    minHeight: 8,
-                    value: (kcal / c.goals.calories).clamp(0, 1),
-                    backgroundColor: const Color(0xFFECF0E7),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Text(
-                  kcal <= c.goals.calories
-                      ? 'Осталось ${formatNumber(c.goals.calories - kcal)} ккал'
-                      : 'Превышение на ${formatNumber(kcal - c.goals.calories)} ккал',
-                  style: const TextStyle(fontSize: 12, color: Colors.black54),
-                ),
-                const SizedBox(height: 20),
-                Row(
-                  children: [
-                    macro(
-                      'Белки',
-                      total(items, (e) => e.protein),
-                      c.goals.protein,
-                    ),
-                    macro('Жиры', total(items, (e) => e.fat), c.goals.fat),
-                    macro(
-                      'Углеводы',
-                      total(items, (e) => e.carbs),
-                      c.goals.carbs,
-                    ),
-                  ],
-                ),
-              ],
+        SummaryCard(c, kcal, items),
+        const SizedBox(height: 15),
+        Row(
+          children: [
+            Expanded(
+              child: FilledButton.icon(
+                key: const Key('scan'),
+                onPressed: () => openAssistant(context, c),
+                icon: const Icon(Icons.center_focus_strong_rounded),
+                label: const Text('По фото'),
+              ),
             ),
-          ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: FilledButton.tonalIcon(
+                onPressed: () => openAssistant(context, c, consult: true),
+                icon: const Icon(Icons.auto_awesome_rounded, size: 19),
+                label: const Text('Советы ИИ'),
+              ),
+            ),
+          ],
         ),
         const SizedBox(height: 22),
         Row(
@@ -555,7 +519,7 @@ class HomePage extends StatelessWidget {
                 style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700),
               ),
             ),
-            FilledButton.icon(
+            TextButton.icon(
               key: const Key('add'),
               onPressed: () => foodPage(context, c),
               icon: const Icon(Icons.add, size: 18),
@@ -603,6 +567,24 @@ class HomePage extends StatelessWidget {
                         child: Card(
                           child: ListTile(
                             key: Key('entry-${e.id}'),
+                            leading: CircleAvatar(
+                              backgroundColor: const [
+                                Color(0xffffedce),
+                                Color(0xffdef2e0),
+                                Color(0xffede6ff),
+                                Color(0xffffe3d9),
+                              ][meals.indexOf(m)],
+                              child: Icon(
+                                const [
+                                  Icons.wb_sunny_outlined,
+                                  Icons.ramen_dining_rounded,
+                                  Icons.nightlight_outlined,
+                                  Icons.apple_rounded,
+                                ][meals.indexOf(m)],
+                                size: 21,
+                                color: ink,
+                              ),
+                            ),
                             contentPadding: const EdgeInsets.symmetric(
                               horizontal: 16,
                               vertical: 4,
@@ -651,28 +633,12 @@ class HomePage extends StatelessWidget {
     );
   }
 
-  Widget macro(String label, double value, double goal) => Expanded(
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          label,
-          style: const TextStyle(fontSize: 12, color: Colors.black54),
-        ),
-        const SizedBox(height: 5),
-        Text(
-          '${formatNumber(value)} / ${formatNumber(goal)} г',
-          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-        ),
-      ],
-    ),
-  );
   Widget historyView(BuildContext context) {
     final dates = c.entries.map((e) => e.date).toSet().toList()
       ..sort((a, b) => b.compareTo(a));
     return ListView(
       physics: const AlwaysScrollableScrollPhysics(),
-      padding: const EdgeInsets.all(20),
+      padding: const EdgeInsets.fromLTRB(20, 10, 20, 134),
       children: [
         const Text(
           'История питания',
@@ -726,111 +692,7 @@ class HomePage extends StatelessWidget {
     );
   }
 
-  Widget statsView(BuildContext context) {
-    final days = List.generate(
-      7,
-      (i) => dateKey(DateTime.now().subtract(Duration(days: 6 - i))),
-    );
-    final values = days.map((d) => total(day(d), (e) => e.calories)).toList();
-    final max = values.fold<double>(c.goals.calories, (a, b) => a > b ? a : b);
-    return ListView(
-      physics: const AlwaysScrollableScrollPhysics(),
-      padding: const EdgeInsets.all(20),
-      children: [
-        const Text(
-          'Ваша неделя',
-          style: TextStyle(fontSize: 26, fontWeight: FontWeight.w700),
-        ),
-        const SizedBox(height: 8),
-        Text(
-          '${displayDate(days.first)} — ${displayDate(days.last)}',
-          style: const TextStyle(color: Colors.black54),
-        ),
-        const SizedBox(height: 24),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(22),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'В СРЕДНЕМ ЗА ДЕНЬ',
-                  style: TextStyle(
-                    fontSize: 11,
-                    letterSpacing: 1.4,
-                    color: Colors.black54,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Text(
-                  '${formatNumber(values.reduce((a, b) => a + b) / 7)} ккал',
-                  style: const TextStyle(
-                    fontSize: 32,
-                    fontWeight: FontWeight.w700,
-                    color: green,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                const Text(
-                  'Среднее за 7 календарных дней',
-                  style: TextStyle(fontSize: 12, color: Colors.black54),
-                ),
-                const SizedBox(height: 24),
-                ...List.generate(
-                  7,
-                  (i) => Padding(
-                    padding: const EdgeInsets.only(bottom: 16),
-                    child: Row(
-                      children: [
-                        SizedBox(
-                          width: 56,
-                          child: Text(
-                            displayDate(days[i]).split(' ').first,
-                            style: const TextStyle(fontSize: 13),
-                          ),
-                        ),
-                        Expanded(
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(6),
-                            child: LinearProgressIndicator(
-                              value: values[i] / max,
-                              minHeight: 15,
-                              backgroundColor: const Color(0xFFF0F1EB),
-                            ),
-                          ),
-                        ),
-                        SizedBox(
-                          width: 54,
-                          child: Text(
-                            formatNumber(values[i]),
-                            textAlign: TextAlign.right,
-                            style: const TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 5),
-                Text(
-                  'Цель: ${formatNumber(c.goals.calories)} ккал в день',
-                  style: const TextStyle(fontSize: 12, color: Colors.black54),
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 20),
-        const Text(
-          'Данные обновляются вместе с дневником. Дни без записей учитываются как 0 ккал.',
-          style: TextStyle(fontSize: 13, height: 1.5, color: Colors.black54),
-        ),
-      ],
-    );
-  }
+  Widget statsView(BuildContext context) => StatisticsView(c: c);
 }
 
 Future<void> foodPage(
@@ -846,7 +708,8 @@ Future<void> foodPage(
 class FoodPage extends StatefulWidget {
   final DiaryController c;
   final FoodEntry? entry;
-  const FoodPage({super.key, required this.c, this.entry});
+  final FoodEntry? draft;
+  const FoodPage({super.key, required this.c, this.entry, this.draft});
   @override
   State<FoodPage> createState() => _FoodPageState();
 }
@@ -862,7 +725,7 @@ class _FoodPageState extends State<FoodPage> {
   @override
   void initState() {
     super.initState();
-    final e = widget.entry;
+    final e = widget.entry ?? widget.draft;
     name = TextEditingController(text: e?.name ?? '');
     numbers = [e?.calories, e?.protein, e?.fat, e?.carbs]
         .map(

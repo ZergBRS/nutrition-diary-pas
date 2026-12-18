@@ -288,7 +288,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Регистрация'));
       await tester.pumpAndSettle();
-      await fill('name', 'Проверка');
+
       await fill(
         'email',
         'flutter-${DateTime.now().millisecondsSinceEpoch}@lab.local',
@@ -298,6 +298,9 @@ void main() {
       await waitFor(() => app.diary.session != null && !app.diary.syncing);
       expect(app.diary.entries, isEmpty);
       expect(app.diary.goals.calories, 2200);
+      expect(app.diary.onboarding, isTrue);
+      await tap('skip-welcome');
+      await waitFor(() => !app.diary.onboarding);
       await app.diary.logout();
       await tester.pumpAndSettle();
       await tap('demo');
