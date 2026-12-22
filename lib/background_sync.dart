@@ -12,7 +12,7 @@ void callbackDispatcher() {
   Workmanager().executeTask((task, input) async {
     WidgetsFlutterBinding.ensureInitialized();
     final session = await const Credentials().read();
-    if (session == null) return true;
+    if (session == null || session.localOnly) return true;
     // iOS can run this callback in the UI isolate. Closing a cached
     // connection there also closes the foreground diary.
     final store = await LocalStore.open(privateConnection: Platform.isIOS);

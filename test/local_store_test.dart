@@ -51,6 +51,25 @@ void main() {
     await store.close();
     await directory.delete(recursive: true);
   });
+  test('merge skips unchanged rows and applies updates and removals', () async {
+    const saved = DiarySnapshot([first], Goals());
+    Future<int> writes() async =>
+        (await store.db.rawQuery('SELECT total_changes() AS n')).first['n']
+            as int;
+    await store.merge('alice', saved);
+    final original = await writes();
+    await store.merge('alice', saved);
+    expect(await writes(), original);
+    await store.merge('alice', const DiarySnapshot([updated], Goals()));
+    expect(await writes(), original + 1);
+    expect(
+      (await store.read('alice')).entries.single.calories,
+      updated.calories,
+    );
+    await store.merge('alice', const DiarySnapshot([], Goals()));
+    expect(await writes(), original + 2);
+    expect((await store.read('alice')).entries, isEmpty);
+  });
   test(
     'shared connection serializes worker and foreground transactions',
     () async {

@@ -1,7 +1,10 @@
 import 'nutrition.dart';
 import 'data/google_login.dart';
 import 'dart:io';
+import 'dart:math' as math;
+import 'package:flutter/services.dart';
 import 'dart:ui' show ImageFilter;
+import 'dart:ui' as ui show PictureRecorder, Image;
 import 'dart:convert';
 import 'package:image_picker/image_picker.dart';
 import 'data/api_client.dart';
@@ -11,11 +14,10 @@ import 'data/models.dart';
 import 'diary_controller.dart';
 
 part 'dashboard.dart';
+part 'liquid.dart';
 part 'welcome.dart';
 part 'statistics.dart';
 part 'assistant.dart';
-
-const green = Color(0xFF116451);
 
 class LoginPage extends StatefulWidget {
   final DiaryController c;
@@ -37,6 +39,13 @@ class _LoginPageState extends State<LoginPage> {
   }
 
   Future<void> submit() async {
+    if (!widget.c.hasNetwork) {
+      setState(
+        () => error =
+            'Для входа в аккаунт нужен интернет. Можно открыть гостевой дневник.',
+      );
+      return;
+    }
     if (!form.currentState!.validate()) return;
     setState(() {
       busy = true;
@@ -45,218 +54,302 @@ class _LoginPageState extends State<LoginPage> {
     try {
       await widget.c.authenticate(email.text, password.text, 'Гость', register);
     } catch (e) {
-      if (mounted) setState(() => error = e.toString());
+      if (mounted) {
+        setState(
+          () => error = e is ApiException && e.code == 0
+              ? 'Нет связи с сервером. Проверьте подключение и повторите попытку.'
+              : e.toString(),
+        );
+      }
     } finally {
       if (mounted) setState(() => busy = false);
     }
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    body: SafeArea(
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 520),
-          child: ListView(
-            padding: const EdgeInsets.all(28),
-            shrinkWrap: true,
-            children: [
-              Center(
-                child: Container(
-                  width: 90,
-                  height: 90,
-                  decoration: BoxDecoration(
-                    color: ink,
-                    borderRadius: BorderRadius.circular(30),
-                  ),
-                  child: const CustomPaint(
-                    painter: _Waves(),
-                    child: Icon(Icons.spa_rounded, size: 52, color: mint),
+  Widget build(BuildContext context) => LiquidPage(
+    child: Scaffold(
+      body: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 520),
+            child: ListView(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+              shrinkWrap: true,
+              children: [
+                Center(
+                  child: LiquidPanel(
+                    radius: 34,
+                    child: Padding(
+                      padding: const EdgeInsets.all(4),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(30),
+                        child: const DiaryMark(),
+                      ),
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(height: 18),
-              Text(
-                'Дневник питания',
-                style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
+                const SizedBox(height: 18),
+                Text(
+                  'Дневник питания',
+                  style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -.85,
+                  ),
+                  textAlign: TextAlign.center,
                 ),
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 10),
-              const Text(
-                'Ведите дневник по фото или вручную.\nСледите за балансом КБЖУ.',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: Colors.black54, height: 1.5),
-              ),
-              const SizedBox(height: 28),
-              SegmentedButton<bool>(
-                segments: const [
-                  ButtonSegment(value: false, label: Text('Вход')),
-                  ButtonSegment(value: true, label: Text('Регистрация')),
-                ],
-                selected: {register},
-                onSelectionChanged: busy
-                    ? null
-                    : (v) => setState(() {
-                        register = v.first;
-                        error = null;
-                      }),
-              ),
-              const SizedBox(height: 22),
-              Form(
-                key: form,
-                child: Column(
-                  children: [
-                    if (register) ...[
-                      const Text(
-                        'Для учебного показа используйте вымышленную почту и новый пароль. Сервер хранит адрес и хеш пароля. Подтверждение по почте не требуется.',
-                        style: TextStyle(fontSize: 13, height: 1.35),
-                      ),
-                      TextButton.icon(
-                        key: const Key('demo-fill'),
-                        onPressed: busy
-                            ? null
-                            : () {
-                                email.text =
-                                    'demo-${DateTime.now().millisecondsSinceEpoch}@example.test';
-                                password.text = const Uuid().v4();
-                              },
-                        icon: const Icon(Icons.auto_awesome_outlined, size: 16),
-                        label: const Text('Заполнить тестовыми данными'),
-                      ),
-                    ],
-                    TextFormField(
-                      key: const Key('email'),
-                      controller: email,
-                      keyboardType: TextInputType.emailAddress,
-                      autocorrect: false,
-                      decoration: const InputDecoration(
-                        labelText: 'Email',
-                        prefixIcon: Icon(Icons.mail_outline),
-                      ),
-                      validator: (v) =>
-                          RegExp(
-                            r'^[^\s@]+@[^\s@]+\.[^\s@]+$',
-                          ).hasMatch(v!.trim())
-                          ? null
-                          : 'Укажите корректный email',
-                    ),
-                    const SizedBox(height: 14),
-                    TextFormField(
-                      key: const Key('password'),
-                      controller: password,
-                      obscureText: hidden,
-                      decoration: InputDecoration(
-                        labelText: 'Пароль',
-                        prefixIcon: const Icon(Icons.lock_outline),
-                        suffixIcon: IconButton(
-                          onPressed: () => setState(() => hidden = !hidden),
-                          icon: Icon(
-                            hidden
-                                ? Icons.visibility_outlined
-                                : Icons.visibility_off_outlined,
-                          ),
-                        ),
-                      ),
-                      validator: (v) => v!.length < 8 || v.length > 128
-                          ? 'От 8 до 128 символов'
-                          : null,
-                      onFieldSubmitted: (_) => busy ? null : submit(),
-                    ),
-                    if (error != null)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 14),
-                        child: Text(
-                          error!,
-                          style: TextStyle(
-                            color: Theme.of(context).colorScheme.error,
-                          ),
-                        ),
-                      ),
-                    const SizedBox(height: 20),
-                    SizedBox(
-                      width: double.infinity,
-                      child: FilledButton(
-                        key: const Key('login'),
-                        onPressed: busy ? null : submit,
-                        child: Padding(
-                          padding: const EdgeInsets.all(13),
-                          child: busy
-                              ? const SizedBox(
-                                  width: 22,
-                                  height: 22,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                  ),
-                                )
-                              : Text(register ? 'Создать аккаунт' : 'Войти'),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    if (googleEnabled) ...[
-                      OutlinedButton.icon(
-                        onPressed: busy
-                            ? null
-                            : () async {
-                                setState(() {
-                                  busy = true;
+                const SizedBox(height: 10),
+                Text(
+                  'Ведите дневник по фото или вручную.\nСледите за балансом КБЖУ.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    height: 1.5,
+                  ),
+                ),
+                const SizedBox(height: 18),
+                if (!widget.c.hasNetwork)
+                  const Text(
+                    'Без сети доступен гостевой дневник.',
+                    textAlign: TextAlign.center,
+                  ),
+                OutlinedButton.icon(
+                  key: const Key('guest'),
+                  onPressed: busy
+                      ? null
+                      : () async {
+                          setState(() {
+                            busy = true;
+                            error = null;
+                          });
+                          try {
+                            await widget.c.openGuest();
+                          } catch (_) {
+                            if (mounted) {
+                              setState(
+                                () => error =
+                                    'Не удалось открыть дневник на устройстве.',
+                              );
+                            }
+                          } finally {
+                            if (mounted) setState(() => busy = false);
+                          }
+                        },
+                  icon: const Icon(Icons.phone_iphone_rounded),
+                  label: const Text('Открыть без аккаунта'),
+                ),
+                const Text(
+                  'Гостевой дневник хранится только на этом устройстве. Его может открыть любой, у кого есть доступ к приложению.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 13, height: 1.35),
+                ),
+                const SizedBox(height: 18),
+                LiquidPanel(
+                  radius: 29,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(17, 18, 17, 8),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        SegmentedButton<bool>(
+                          showSelectedIcon: false,
+                          segments: const [
+                            ButtonSegment(value: false, label: Text('Вход')),
+                            ButtonSegment(
+                              value: true,
+                              label: Text('Регистрация'),
+                            ),
+                          ],
+                          selected: {register},
+                          onSelectionChanged: busy
+                              ? null
+                              : (v) => setState(() {
+                                  register = v.first;
                                   error = null;
-                                });
-                                try {
-                                  await widget.c.signInWithGoogle();
-                                } catch (e) {
-                                  if (mounted) {
-                                    setState(
-                                      () => error = e is ApiException
-                                          ? e.message
-                                          : 'Не удалось войти через Google',
-                                    );
-                                  }
-                                } finally {
-                                  if (mounted) setState(() => busy = false);
-                                }
-                              },
-                        icon: const Icon(Icons.account_circle_outlined),
-                        label: const Text('Продолжить с Google'),
-                      ),
-                      const Text(
-                        'При входе Google и Firebase обработают данные аккаунта.',
-                        style: TextStyle(fontSize: 12),
-                      ),
-                    ],
-                    if (!register)
-                      TextButton(
-                        key: const Key('demo'),
-                        onPressed: busy
-                            ? null
-                            : () {
-                                email.text = 'demo@lab.local';
-                                password.text = 'Diary2026';
-                                submit();
-                              },
-                        child: const Text('Войти в демоаккаунт'),
-                      ),
-                  ],
+                                }),
+                        ),
+                        const SizedBox(height: 22),
+                        Form(
+                          key: form,
+                          child: Column(
+                            children: [
+                              if (register) ...[
+                                const Text(
+                                  'Для учебного показа используйте вымышленную почту и новый пароль. Сервер хранит адрес и хеш пароля. Подтверждение по почте не требуется.',
+                                  style: TextStyle(fontSize: 13, height: 1.35),
+                                ),
+                                TextButton.icon(
+                                  key: const Key('demo-fill'),
+                                  onPressed: busy
+                                      ? null
+                                      : () {
+                                          email.text =
+                                              'demo-${DateTime.now().millisecondsSinceEpoch}@example.test';
+                                          password.text = const Uuid().v4();
+                                        },
+                                  icon: const Icon(
+                                    Icons.auto_awesome_outlined,
+                                    size: 16,
+                                  ),
+                                  label: const Text(
+                                    'Заполнить тестовыми данными',
+                                  ),
+                                ),
+                              ],
+                              TextFormField(
+                                key: const Key('email'),
+                                controller: email,
+                                keyboardType: TextInputType.emailAddress,
+                                autocorrect: false,
+                                decoration: const InputDecoration(
+                                  labelText: 'Email',
+                                  prefixIcon: Icon(Icons.mail_outline),
+                                ),
+                                validator: (v) =>
+                                    RegExp(
+                                      r'^[^\s@]+@[^\s@]+\.[^\s@]+$',
+                                    ).hasMatch(v!.trim())
+                                    ? null
+                                    : 'Укажите корректный email',
+                              ),
+                              const SizedBox(height: 14),
+                              TextFormField(
+                                key: const Key('password'),
+                                controller: password,
+                                obscureText: hidden,
+                                decoration: InputDecoration(
+                                  labelText: 'Пароль',
+                                  prefixIcon: const Icon(Icons.lock_outline),
+                                  suffixIcon: IconButton(
+                                    onPressed: () =>
+                                        setState(() => hidden = !hidden),
+                                    icon: Icon(
+                                      hidden
+                                          ? Icons.visibility_outlined
+                                          : Icons.visibility_off_outlined,
+                                    ),
+                                  ),
+                                ),
+                                validator: (v) =>
+                                    v!.length < 8 || v.length > 128
+                                    ? 'От 8 до 128 символов'
+                                    : null,
+                                onFieldSubmitted: (_) => busy ? null : submit(),
+                              ),
+                              if (error != null)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 14),
+                                  child: Text(
+                                    error!,
+                                    style: TextStyle(
+                                      color: Theme.of(
+                                        context,
+                                      ).colorScheme.error,
+                                    ),
+                                  ),
+                                ),
+                              const SizedBox(height: 20),
+                              SizedBox(
+                                width: double.infinity,
+                                child: FilledButton(
+                                  key: const Key('login'),
+                                  onPressed: busy || !widget.c.hasNetwork
+                                      ? null
+                                      : submit,
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 13,
+                                    ),
+                                    child: busy
+                                        ? const SizedBox(
+                                            width: 22,
+                                            height: 22,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2,
+                                            ),
+                                          )
+                                        : Text(
+                                            register
+                                                ? 'Создать аккаунт'
+                                                : 'Войти',
+                                          ),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 10),
+                              if (googleEnabled && widget.c.hasNetwork) ...[
+                                OutlinedButton.icon(
+                                  onPressed: busy
+                                      ? null
+                                      : () async {
+                                          setState(() {
+                                            busy = true;
+                                            error = null;
+                                          });
+                                          try {
+                                            await widget.c.signInWithGoogle();
+                                          } catch (e) {
+                                            if (mounted) {
+                                              setState(
+                                                () => error = e is ApiException
+                                                    ? e.message
+                                                    : 'Не удалось войти через Google',
+                                              );
+                                            }
+                                          } finally {
+                                            if (mounted) {
+                                              setState(() => busy = false);
+                                            }
+                                          }
+                                        },
+                                  icon: const Icon(
+                                    Icons.account_circle_outlined,
+                                  ),
+                                  label: const Text('Продолжить с Google'),
+                                ),
+                                const Text(
+                                  'При входе Google и Firebase обработают данные аккаунта.',
+                                  style: TextStyle(fontSize: 12),
+                                ),
+                              ],
+                              if (!register && widget.c.hasNetwork)
+                                TextButton(
+                                  key: const Key('demo'),
+                                  onPressed: busy
+                                      ? null
+                                      : () {
+                                          email.text = 'demo@lab.local';
+                                          password.text = 'Diary2026';
+                                          submit();
+                                        },
+                                  child: const Text('Войти в демоаккаунт'),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
-              ),
-              const SizedBox(height: 16),
-              TextButton.icon(
-                onPressed: busy ? null : () => serverDialog(context, widget.c),
-                icon: const Icon(Icons.dns_outlined, size: 18),
-                label: const Text('Адрес сервера'),
-              ),
-              const Text(
-                'После первого входа дневник доступен\nдаже без подключения к сети.',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 12,
-                  color: Colors.black54,
-                  height: 1.4,
+                const SizedBox(height: 10),
+                TextButton.icon(
+                  onPressed: busy
+                      ? null
+                      : () => serverDialog(context, widget.c),
+                  icon: const Icon(Icons.dns_outlined, size: 18),
+                  label: const Text('Адрес сервера'),
                 ),
-              ),
-            ],
+                Text(
+                  'После первого входа дневник доступен\nдаже без подключения к сети.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    height: 1.4,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -317,143 +410,240 @@ Future<void> serverDialog(BuildContext context, DiaryController c) async {
   controller.dispose();
 }
 
-class HomePage extends StatelessWidget {
+class HomePage extends StatefulWidget {
   final DiaryController c;
   const HomePage({super.key, required this.c});
   @override
-  Widget build(BuildContext context) => Scaffold(
-    extendBody: true,
-    appBar: AppBar(
-      toolbarHeight: 70,
-      title: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            c.nickname.isEmpty ? 'Мой дневник' : 'Привет, ${c.nickname}',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              fontWeight: FontWeight.w800,
-              fontSize: 23,
-              letterSpacing: -.6,
-              color: ink,
-            ),
-          ),
-          Text(
-            c.status,
-            key: const Key('sync-status'),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 11, color: Colors.black54),
-          ),
-        ],
-      ),
-      actions: [
-        IconButton(
-          key: const Key('refresh'),
-          tooltip: 'Синхронизировать',
-          onPressed: c.sync,
-          icon: c.syncing
-              ? const SizedBox(
-                  width: 20,
-                  height: 20,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              : const Icon(Icons.sync),
+  State<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends State<HomePage> {
+  DiaryController get c => widget.c;
+  Object? _lastInputs;
+  late Widget _list;
+
+  Widget _currentList() {
+    final inputs = (
+      c,
+      c.session,
+      c.entries,
+      c.goals,
+      c.selectedDate,
+      c.tab,
+      c.canUseAI,
+      c.aiNotice,
+      dateKey(DateTime.now()),
+    );
+    if (_lastInputs != inputs) {
+      _lastInputs = inputs;
+      _list = Builder(
+        builder: switch (c.tab) {
+          1 => historyView,
+          2 => statsView,
+          _ => diaryView,
+        },
+      );
+    }
+    return _list;
+  }
+
+  @override
+  Widget build(BuildContext context) => LiquidPage(
+    child: Scaffold(
+      extendBody: true,
+      appBar: AppBar(
+        toolbarHeight: math.max(
+          70,
+          MediaQuery.textScalerOf(context).scale(45) + 15,
         ),
-        PopupMenuButton<String>(
-          key: const Key('menu'),
-          onSelected: (value) async {
-            if (value == 'profile') {
-              await Navigator.push<void>(
-                context,
-                MaterialPageRoute(
-                  builder: (_) => WelcomePage(c: c, editing: true),
-                ),
-              );
-            }
-            if (value == 'goals' && context.mounted) {
-              await goalsDialog(context, c);
-            }
-            if (value == 'logout' && context.mounted) {
-              final yes = await showDialog<bool>(
-                context: context,
-                builder: (context) => AlertDialog(
-                  title: const Text('Выйти из аккаунта?'),
-                  content: Text(
-                    c.pending > 0
-                        ? 'На устройстве остаются ${c.pending} несинхронизированных изменений. Для отправки войдите в этот аккаунт снова.'
-                        : 'Ваши данные сохранятся на устройстве и сервере.',
-                  ),
-                  actions: [
-                    TextButton(
-                      onPressed: () => Navigator.pop(context, false),
-                      child: const Text('Отмена'),
-                    ),
-                    FilledButton(
-                      onPressed: () => Navigator.pop(context, true),
-                      child: const Text('Выйти'),
-                    ),
-                  ],
-                ),
-              );
-              if (yes == true) await c.logout();
-            }
-          },
-          itemBuilder: (_) => const [
-            PopupMenuItem(value: 'profile', child: Text('Профиль и расчёт')),
-            PopupMenuItem(value: 'goals', child: Text('Дневные нормы')),
-            PopupMenuItem(value: 'logout', child: Text('Выйти из аккаунта')),
-          ],
-        ),
-      ],
-    ),
-    body: Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 720),
-        child: Column(
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            if (c.pending > 0)
-              Text('В очереди: ${c.pending}', key: const Key('pending')),
-            Expanded(
-              child: RefreshIndicator(
-                onRefresh: c.sync,
-                child: c.tab == 0
-                    ? diaryView(context)
-                    : c.tab == 1
-                    ? historyView(context)
-                    : statsView(context),
+            Text(
+              switch (c.tab) {
+                1 => 'История питания',
+                2 => 'Статистика',
+                _ =>
+                  c.nickname.isEmpty ? 'Мой дневник' : 'Привет, ${c.nickname}',
+              },
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontWeight: FontWeight.w800,
+                fontSize: 24,
+                letterSpacing: -.6,
+              ),
+            ),
+            Text(
+              c.displayStatus,
+              key: const Key('sync-status'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w500,
+                letterSpacing: 0,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
               ),
             ),
           ],
         ),
+        actions: [
+          if (!c.localOnly)
+            IconButton(
+              key: const Key('refresh'),
+              tooltip: 'Синхронизировать',
+              style: IconButton.styleFrom(
+                backgroundColor: Theme.of(context).cardTheme.color,
+              ),
+              onPressed: c.syncing || !c.hasNetwork ? null : c.sync,
+              icon: c.syncing
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.sync),
+            ),
+          PopupMenuButton<String>(
+            key: const Key('menu'),
+            tooltip: 'Профиль и настройки',
+            position: PopupMenuPosition.under,
+            padding: EdgeInsets.zero,
+            icon: CircleAvatar(
+              radius: 20,
+              backgroundColor: Theme.of(context).colorScheme.primary,
+              foregroundColor: Theme.of(context).colorScheme.onPrimary,
+              child: c.nickname.trim().isEmpty
+                  ? const Icon(Icons.person_outline_rounded)
+                  : Text(
+                      c.nickname.trim().characters.first.toUpperCase(),
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 17,
+                      ),
+                    ),
+            ),
+            onSelected: (value) async {
+              if (value == 'glass') {
+                await c.setNativeGlass(!c.nativeGlass);
+                return;
+              }
+              if (value == 'profile') {
+                await Navigator.push<void>(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => WelcomePage(c: c, editing: true),
+                  ),
+                );
+              }
+              if (value == 'goals' && context.mounted) {
+                await goalsDialog(context, c);
+              }
+              if (value == 'logout' && context.mounted) {
+                final yes = await showDialog<bool>(
+                  context: context,
+                  builder: (context) => AlertDialog(
+                    title: Text(
+                      c.localOnly
+                          ? 'Закрыть гостевой дневник?'
+                          : 'Выйти из аккаунта?',
+                    ),
+                    content: Text(
+                      c.localOnly
+                          ? 'Записи останутся на устройстве. Чтобы открыть их снова, выберите «Открыть без аккаунта». В аккаунт они не переносятся.'
+                          : c.pending > 0
+                          ? 'На устройстве остаются ${c.pending} несинхронизированных изменений. Для отправки войдите в этот аккаунт снова.'
+                          : 'Ваши данные сохранятся на устройстве и сервере.',
+                    ),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(context, false),
+                        child: const Text('Отмена'),
+                      ),
+                      FilledButton(
+                        onPressed: () => Navigator.pop(context, true),
+                        child: const Text('Выйти'),
+                      ),
+                    ],
+                  ),
+                );
+                if (yes == true) await c.logout();
+              }
+            },
+            itemBuilder: (_) => [
+              const PopupMenuItem(
+                value: 'profile',
+                child: Text('Профиль и расчёт'),
+              ),
+              const PopupMenuItem(value: 'goals', child: Text('Дневные нормы')),
+              if (Theme.of(context).platform == TargetPlatform.iOS)
+                CheckedPopupMenuItem<String>(
+                  value: 'glass',
+                  checked: c.nativeGlass,
+                  child: const Text('Системное стекло iOS'),
+                ),
+              PopupMenuItem(
+                value: 'logout',
+                child: Text(
+                  c.localOnly ? 'Войти в аккаунт' : 'Выйти из аккаунта',
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(width: 12),
+        ],
       ),
+      body: SafeArea(
+        top: false,
+        bottom: false,
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 720),
+            child: Column(
+              children: [
+                if (c.pending > 0)
+                  Text('В очереди: ${c.pending}', key: const Key('pending')),
+                Expanded(
+                  child: RefreshIndicator(
+                    onRefresh: c.sync,
+                    child: _currentList(),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+      bottomNavigationBar: RepaintBoundary(child: dock(c)),
     ),
-    bottomNavigationBar: dock(c),
   );
-  List<FoodEntry> day(String d) => c.entries.where((e) => e.date == d).toList();
-  double total(List<FoodEntry> entries, double Function(FoodEntry) read) =>
-      entries.fold(0, (sum, e) => sum + read(e));
   Widget diaryView(BuildContext context) {
-    final items = day(c.selectedDate);
-    final kcal = total(items, (e) => e.calories);
-    return ListView(
-      key: const Key('diary-list'),
-      physics: const AlwaysScrollableScrollPhysics(),
-      padding: const EdgeInsets.fromLTRB(18, 0, 18, 134),
-      children: [
-        Row(
+    final scheme = Theme.of(context).colorScheme;
+    final items = c.entriesByDay[c.selectedDate] ?? const <FoodEntry>[];
+    final grouped = <String, List<FoodEntry>>{};
+    for (final item in items) {
+      (grouped[item.meal] ??= []).add(item);
+    }
+    final date = DateTime.parse(c.selectedDate);
+    final today = dateKey(DateTime.now()) == c.selectedDate;
+    final title = today
+        ? 'Сегодня, ${displayDate(c.selectedDate)}'
+        : '${displayDate(c.selectedDate)} ${date.year}';
+    final ordered = [for (final meal in meals) ...?grouped[meal]];
+    final header = <Widget>[
+      LiquidPanel(
+        radius: 28,
+        child: Row(
           children: [
             IconButton(
               key: const Key('previous-day'),
               tooltip: 'Предыдущий день',
-              onPressed: () => c.selectDate(
-                dateKey(
-                  DateTime.parse(
-                    c.selectedDate,
-                  ).subtract(const Duration(days: 1)),
-                ),
-              ),
+              onPressed: date.isAfter(DateTime(2000))
+                  ? () => c.selectDate(
+                      dateKey(DateTime(date.year, date.month, date.day - 1)),
+                    )
+                  : null,
               icon: const Icon(Icons.chevron_left),
             ),
             Expanded(
@@ -463,15 +653,26 @@ class HomePage extends StatelessWidget {
                     context: context,
                     initialDate: DateTime.parse(c.selectedDate),
                     firstDate: DateTime(2000),
-                    lastDate: DateTime(2100),
+                    lastDate: DateTime(2100, 12, 31),
                   );
                   if (d != null) await c.selectDate(dateKey(d));
                 },
-                child: Text(
-                  '${c.selectedDate == dateKey(DateTime.now()) ? 'Сегодня, ' : ''}${displayDate(c.selectedDate)}',
-                  style: const TextStyle(
-                    fontSize: 17,
-                    fontWeight: FontWeight.w600,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.calendar_today_rounded, size: 16),
+                      const SizedBox(width: 8),
+                      Text(
+                        title,
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: -.3,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),
@@ -479,216 +680,210 @@ class HomePage extends StatelessWidget {
             IconButton(
               key: const Key('next-day'),
               tooltip: 'Следующий день',
-              onPressed: () => c.selectDate(
-                dateKey(
-                  DateTime.parse(c.selectedDate).add(const Duration(days: 1)),
-                ),
-              ),
+              onPressed: date.isBefore(DateTime(2100, 12, 31))
+                  ? () => c.selectDate(
+                      dateKey(DateTime(date.year, date.month, date.day + 1)),
+                    )
+                  : null,
               icon: const Icon(Icons.chevron_right),
             ),
           ],
         ),
-        SummaryCard(c, kcal, items),
-        const SizedBox(height: 15),
-        Row(
-          children: [
-            Expanded(
-              child: FilledButton.icon(
-                key: const Key('scan'),
-                onPressed: () => openAssistant(context, c),
-                icon: const Icon(Icons.center_focus_strong_rounded),
-                label: const Text('По фото'),
+      ),
+      const SizedBox(height: 13),
+      SummaryCard(c.goals, items),
+      const SizedBox(height: 15),
+      Row(
+        children: [
+          Expanded(
+            child: FilledButton.icon(
+              key: const Key('scan'),
+              onPressed: !c.canUseAI ? null : () => openAssistant(context, c),
+              icon: const Icon(Icons.photo_camera_outlined),
+              label: const FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text('По фото'),
               ),
             ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: FilledButton.tonalIcon(
-                onPressed: () => openAssistant(context, c, consult: true),
-                icon: const Icon(Icons.auto_awesome_rounded, size: 19),
-                label: const Text('Советы ИИ'),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: OutlinedButton.icon(
+              onPressed: !c.canUseAI
+                  ? null
+                  : () => openAssistant(context, c, consult: true),
+              icon: const Icon(Icons.auto_awesome_rounded, size: 19),
+              label: const FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text('Советы ИИ'),
               ),
             ),
-          ],
+          ),
+        ],
+      ),
+      if (!c.canUseAI)
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Text(
+            c.aiNotice,
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
         ),
-        const SizedBox(height: 22),
-        Row(
-          children: [
-            const Expanded(
-              child: Text(
-                'Приёмы пищи',
-                style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700),
+      const SizedBox(height: 12),
+      Row(
+        children: [
+          const Expanded(
+            child: Text(
+              'Приёмы пищи',
+              style: TextStyle(
+                fontSize: 21,
+                fontWeight: FontWeight.w700,
+                letterSpacing: -.55,
               ),
             ),
-            TextButton.icon(
-              key: const Key('add'),
-              onPressed: () => foodPage(context, c),
-              icon: const Icon(Icons.add, size: 18),
-              label: const Text('Добавить'),
-            ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        if (items.isEmpty)
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 40),
+          ),
+          TextButton.icon(
+            key: const Key('add'),
+            onPressed: () => foodPage(context, c),
+            icon: const Icon(Icons.add, size: 18),
+            label: const Text('Добавить'),
+          ),
+        ],
+      ),
+      const SizedBox(height: 4),
+      if (items.isEmpty)
+        LiquidPanel(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 25, horizontal: 12),
             child: Column(
               children: [
-                Icon(Icons.restaurant_menu, size: 40, color: Colors.black38),
-                SizedBox(height: 14),
-                Text('Пока нет записей'),
-                SizedBox(height: 6),
+                CircleAvatar(
+                  backgroundColor: scheme.secondaryContainer,
+                  foregroundColor: scheme.onSecondaryContainer,
+                  radius: 26,
+                  child: const Icon(Icons.restaurant_menu_rounded, size: 26),
+                ),
+                const SizedBox(height: 12),
+                const Text(
+                  'Пока нет записей',
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 4),
                 Text(
-                  'Добавьте первый приём пищи',
-                  style: TextStyle(color: Colors.black54),
+                  'Добавьте блюдо по фото или вручную',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: scheme.onSurfaceVariant,
+                    fontSize: 13,
+                  ),
                 ),
               ],
             ),
           ),
-        ...meals
-            .where((m) => items.any((e) => e.meal == m))
-            .expand(
-              (m) => [
-                Padding(
-                  padding: const EdgeInsets.only(top: 8, bottom: 8),
-                  child: Text(
-                    m,
-                    style: const TextStyle(
-                      fontSize: 13,
-                      color: Colors.black54,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-                ...items
-                    .where((e) => e.meal == m)
-                    .map(
-                      (e) => Padding(
-                        padding: const EdgeInsets.only(bottom: 8),
-                        child: Card(
-                          child: ListTile(
-                            key: Key('entry-${e.id}'),
-                            leading: CircleAvatar(
-                              backgroundColor: const [
-                                Color(0xffffedce),
-                                Color(0xffdef2e0),
-                                Color(0xffede6ff),
-                                Color(0xffffe3d9),
-                              ][meals.indexOf(m)],
-                              child: Icon(
-                                const [
-                                  Icons.wb_sunny_outlined,
-                                  Icons.ramen_dining_rounded,
-                                  Icons.nightlight_outlined,
-                                  Icons.apple_rounded,
-                                ][meals.indexOf(m)],
-                                size: 21,
-                                color: ink,
-                              ),
-                            ),
-                            contentPadding: const EdgeInsets.symmetric(
-                              horizontal: 16,
-                              vertical: 4,
-                            ),
-                            title: Text(
-                              e.name,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            subtitle: Padding(
-                              padding: const EdgeInsets.only(top: 5),
-                              child: Text(
-                                'Б ${formatNumber(e.protein)} · Ж ${formatNumber(e.fat)} · У ${formatNumber(e.carbs)} г',
-                                style: const TextStyle(fontSize: 12),
-                              ),
-                            ),
-                            trailing: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Text(
-                                  formatNumber(e.calories),
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w700,
-                                    fontSize: 16,
-                                    color: green,
-                                  ),
-                                ),
-                                const Text(
-                                  'ккал',
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    color: Colors.black54,
-                                  ),
-                                ),
-                              ],
-                            ),
-                            onTap: () => foodPage(context, c, entry: e),
-                          ),
-                        ),
-                      ),
-                    ),
-              ],
-            ),
-      ],
+        ),
+    ];
+    return ListView.builder(
+      key: const Key('diary-list'),
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: const EdgeInsets.fromLTRB(18, 2, 18, 132),
+      itemCount: header.length + ordered.length,
+      itemBuilder: (context, index) => index < header.length
+          ? header[index]
+          : _MealTile(c, ordered[index - header.length]),
     );
   }
 
   Widget historyView(BuildContext context) {
-    final dates = c.entries.map((e) => e.date).toSet().toList()
-      ..sort((a, b) => b.compareTo(a));
-    return ListView(
+    final scheme = Theme.of(context).colorScheme;
+    final dates = c.dates;
+    return ListView.builder(
+      key: const PageStorageKey('history'),
       physics: const AlwaysScrollableScrollPhysics(),
-      padding: const EdgeInsets.fromLTRB(20, 10, 20, 134),
-      children: [
-        const Text(
-          'История питания',
-          style: TextStyle(fontSize: 26, fontWeight: FontWeight.w700),
-        ),
-        const SizedBox(height: 8),
-        const Text(
-          'Выберите день, чтобы увидеть записи',
-          style: TextStyle(color: Colors.black54),
-        ),
-        const SizedBox(height: 24),
-        if (dates.isEmpty) const Text('История появится после первой записи'),
-        ...dates.map((d) {
-          final items = day(d);
+      padding: const EdgeInsets.fromLTRB(18, 12, 18, 132),
+      itemCount: dates.length + 1,
+      itemBuilder: (context, index) {
+        if (index == 0) {
           return Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: Card(
-              child: ListTile(
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 18,
-                  vertical: 12,
+            padding: const EdgeInsets.only(bottom: 18),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  dates.isEmpty
+                      ? 'История появится после первой записи'
+                      : 'Выберите день, чтобы увидеть записи',
+                  style: TextStyle(color: scheme.onSurfaceVariant),
                 ),
-                leading: const Icon(
-                  Icons.calendar_today_outlined,
-                  color: green,
-                ),
-                title: Text(
-                  '${displayDate(d)} ${DateTime.parse(d).year}',
-                  style: const TextStyle(fontWeight: FontWeight.w600),
-                ),
-                subtitle: Text(
-                  '${items.length} записей · Б ${formatNumber(total(items, (e) => e.protein))} · Ж ${formatNumber(total(items, (e) => e.fat))} · У ${formatNumber(total(items, (e) => e.carbs))} г',
-                ),
-                trailing: Text(
-                  '${formatNumber(total(items, (e) => e.calories))}\nккал',
-                  textAlign: TextAlign.right,
-                  style: const TextStyle(
-                    color: green,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                onTap: () async {
-                  await c.selectDate(d);
-                  await c.selectTab(0);
-                },
-              ),
+              ],
             ),
           );
-        }),
-      ],
+        }
+        final day = dates[index - 1], items = c.entriesByDay[day]!;
+        double kcal = 0, protein = 0, fat = 0, carbs = 0;
+        for (final e in items) {
+          kcal += e.calories;
+          protein += e.protein;
+          fat += e.fat;
+          carbs += e.carbs;
+        }
+        final date = DateTime.parse(day);
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: LiquidPanel(
+            child: Material(
+              color: Colors.transparent,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(24),
+                onTap: () async {
+                  await c.selectDate(day);
+                  await c.selectTab(0);
+                },
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 17,
+                  ),
+                  child: Row(
+                    children: [
+                      CircleAvatar(
+                        backgroundColor: scheme.secondaryContainer,
+                        foregroundColor: scheme.onSecondaryContainer,
+                        child: const Icon(Icons.calendar_month_rounded),
+                      ),
+                      const SizedBox(width: 13),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '${displayDate(day)} ${date.year}',
+                              style: const TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              'Б ${formatNumber(protein)} · Ж ${formatNumber(fat)} · У ${formatNumber(carbs)} г',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      _Calories(kcal),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -746,179 +941,191 @@ class _FoodPageState extends State<FoodPage> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: Text(
-        widget.entry == null ? 'Добавить приём пищи' : 'Изменить запись',
-      ),
-      actions: [
-        if (widget.entry != null)
-          IconButton(
-            key: const Key('delete'),
-            tooltip: 'Удалить запись',
-            icon: const Icon(Icons.delete_outline),
-            onPressed: busy
-                ? null
-                : () async {
-                    final yes = await showDialog<bool>(
-                      context: context,
-                      builder: (context) => AlertDialog(
-                        title: const Text('Удалить запись?'),
-                        content: Text(widget.entry!.name),
-                        actions: [
-                          TextButton(
-                            onPressed: () => Navigator.pop(context, false),
-                            child: const Text('Отмена'),
-                          ),
-                          FilledButton(
-                            key: const Key('confirm-delete'),
-                            onPressed: () => Navigator.pop(context, true),
-                            child: const Text('Удалить'),
-                          ),
-                        ],
-                      ),
-                    );
-                    if (yes == true) {
-                      await widget.c.delete(widget.entry!.id);
-                      if (context.mounted) Navigator.pop(context);
-                    }
-                  },
-          ),
-      ],
-    ),
-    body: SafeArea(
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 600),
-          child: Form(
-            key: form,
-            child: ListView(
-              padding: const EdgeInsets.all(22),
-              children: [
-                TextFormField(
-                  key: const Key('food-name'),
-                  controller: name,
-                  decoration: const InputDecoration(
-                    labelText: 'Название блюда',
-                  ),
-                  maxLength: 100,
-                  validator: (v) =>
-                      v!.trim().isEmpty ? 'Укажите название' : null,
-                ),
-                const SizedBox(height: 8),
-                DropdownButtonFormField<String>(
-                  initialValue: meal,
-                  decoration: const InputDecoration(labelText: 'Приём пищи'),
-                  items: meals
-                      .map((m) => DropdownMenuItem(value: m, child: Text(m)))
-                      .toList(),
-                  onChanged: (v) => meal = v!,
-                ),
-                const SizedBox(height: 14),
-                OutlinedButton.icon(
-                  onPressed: () async {
-                    final d = await showDatePicker(
-                      context: context,
-                      initialDate: DateTime.parse(date),
-                      firstDate: DateTime(2000),
-                      lastDate: DateTime(2100),
-                    );
-                    if (d != null) setState(() => date = dateKey(d));
-                  },
-                  icon: const Icon(Icons.calendar_today_outlined, size: 18),
-                  label: Text(
-                    '${displayDate(date)} ${DateTime.parse(date).year}',
-                  ),
-                ),
-                const SizedBox(height: 22),
-                const Text(
-                  'Пищевая ценность порции',
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
-                ),
-                const SizedBox(height: 8),
-                const Text(
-                  'Введите значения для всего приёма пищи',
-                  style: TextStyle(fontSize: 12, color: Colors.black54),
-                ),
-                const SizedBox(height: 18),
-                ...List.generate(
-                  4,
-                  (i) =>
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 14),
-                        child: TextFormField(
-                          key: Key(
-                            [
-                              'food-calories',
-                              'food-protein',
-                              'food-fat',
-                              'food-carbs',
-                            ][i],
-                          ),
-                          controller: numbers[i],
-                          keyboardType: const TextInputType.numberWithOptions(
-                            decimal: true,
-                          ),
-                          decoration: InputDecoration(
-                            labelText: [
-                              'Калории, ккал',
-                              'Белки, г',
-                              'Жиры, г',
-                              'Углеводы, г',
-                            ][i],
-                          ),
-                          validator: (v) =>
-                              numberError(v, i == 0 ? 100000 : 10000, 0),
+  Widget build(BuildContext context) => LiquidPage(
+    child: Scaffold(
+      appBar: AppBar(
+        title: Text(
+          widget.entry == null ? 'Добавить приём пищи' : 'Изменить запись',
+        ),
+        actions: [
+          if (widget.entry != null)
+            IconButton(
+              key: const Key('delete'),
+              tooltip: 'Удалить запись',
+              icon: const Icon(Icons.delete_outline),
+              onPressed: busy
+                  ? null
+                  : () async {
+                      final yes = await showDialog<bool>(
+                        context: context,
+                        builder: (context) => AlertDialog(
+                          title: const Text('Удалить запись?'),
+                          content: Text(widget.entry!.name),
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.pop(context, false),
+                              child: const Text('Отмена'),
+                            ),
+                            FilledButton(
+                              key: const Key('confirm-delete'),
+                              onPressed: () => Navigator.pop(context, true),
+                              child: const Text('Удалить'),
+                            ),
+                          ],
                         ),
-                      ),
-                ),
-                if (error != null)
-                  Text(
-                    error!,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
+                      );
+                      if (yes == true) {
+                        await widget.c.delete(widget.entry!.id);
+                        if (context.mounted) Navigator.pop(context);
+                      }
+                    },
+            ),
+        ],
+      ),
+      body: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 600),
+            child: Form(
+              key: form,
+              child: ListView(
+                padding: const EdgeInsets.all(22),
+                children: [
+                  TextFormField(
+                    key: const Key('food-name'),
+                    controller: name,
+                    decoration: const InputDecoration(
+                      labelText: 'Название блюда',
+                    ),
+                    maxLength: 100,
+                    validator: (v) =>
+                        v!.trim().isEmpty ? 'Укажите название' : null,
+                  ),
+                  const SizedBox(height: 8),
+                  DropdownButtonFormField<String>(
+                    initialValue: meal,
+                    decoration: const InputDecoration(labelText: 'Приём пищи'),
+                    items: meals
+                        .map((m) => DropdownMenuItem(value: m, child: Text(m)))
+                        .toList(),
+                    onChanged: (v) => meal = v!,
+                  ),
+                  const SizedBox(height: 14),
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      final d = await showDatePicker(
+                        context: context,
+                        initialDate: DateTime.parse(date),
+                        firstDate: DateTime(2000),
+                        lastDate: DateTime(2100, 12, 31),
+                      );
+                      if (d != null) setState(() => date = dateKey(d));
+                    },
+                    icon: const Icon(Icons.calendar_today_outlined, size: 18),
+                    label: Text(
+                      '${displayDate(date)} ${DateTime.parse(date).year}',
                     ),
                   ),
-                const SizedBox(height: 6),
-                FilledButton(
-                  key: const Key('save-food'),
-                  onPressed: busy
-                      ? null
-                      : () async {
-                          if (!form.currentState!.validate()) return;
-                          setState(() => busy = true);
-                          try {
-                            final n = numbers
-                                .map((c) => parse(c.text))
-                                .toList();
-                            await widget.c.save(
-                              FoodEntry(
-                                id: widget.entry?.id ?? const Uuid().v4(),
-                                name: name.text.trim(),
-                                date: date,
-                                meal: meal,
-                                calories: n[0],
-                                protein: n[1],
-                                fat: n[2],
-                                carbs: n[3],
-                              ),
-                            );
-                            if (context.mounted) Navigator.pop(context);
-                          } catch (_) {
-                            if (mounted) {
-                              setState(() {
-                                error = 'Не удалось сохранить запись';
-                                busy = false;
-                              });
-                            }
-                          }
-                        },
-                  child: const Padding(
-                    padding: EdgeInsets.all(14),
-                    child: Text('Сохранить запись'),
+                  const SizedBox(height: 22),
+                  const Text(
+                    'Пищевая ценность порции',
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
                   ),
-                ),
-              ],
+                  const SizedBox(height: 8),
+                  Text(
+                    'Введите значения для всего приёма пищи',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                  ...List.generate(
+                    4,
+                    (i) => Padding(
+                      padding: const EdgeInsets.only(bottom: 14),
+                      child: TextFormField(
+                        key: Key(
+                          [
+                            'food-calories',
+                            'food-protein',
+                            'food-fat',
+                            'food-carbs',
+                          ][i],
+                        ),
+                        controller: numbers[i],
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        decoration: InputDecoration(
+                          prefixIcon: Icon(
+                            const [
+                              Icons.local_fire_department_outlined,
+                              Icons.egg_outlined,
+                              Icons.water_drop_outlined,
+                              Icons.grass_rounded,
+                            ][i],
+                          ),
+                          labelText: [
+                            'Калории, ккал',
+                            'Белки, г',
+                            'Жиры, г',
+                            'Углеводы, г',
+                          ][i],
+                        ),
+                        validator: (v) =>
+                            numberError(v, i == 0 ? 100000 : 10000, 0),
+                      ),
+                    ),
+                  ),
+                  if (error != null)
+                    Text(
+                      error!,
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.error,
+                      ),
+                    ),
+                  const SizedBox(height: 6),
+                  FilledButton(
+                    key: const Key('save-food'),
+                    onPressed: busy
+                        ? null
+                        : () async {
+                            if (!form.currentState!.validate()) return;
+                            setState(() => busy = true);
+                            try {
+                              final n = numbers
+                                  .map((c) => parse(c.text))
+                                  .toList();
+                              await widget.c.save(
+                                FoodEntry(
+                                  id: widget.entry?.id ?? const Uuid().v4(),
+                                  name: name.text.trim(),
+                                  date: date,
+                                  meal: meal,
+                                  calories: n[0],
+                                  protein: n[1],
+                                  fat: n[2],
+                                  carbs: n[3],
+                                ),
+                              );
+                              if (context.mounted) Navigator.pop(context);
+                            } catch (_) {
+                              if (mounted) {
+                                setState(() {
+                                  error = 'Не удалось сохранить запись';
+                                  busy = false;
+                                });
+                              }
+                            }
+                          },
+                    child: const Padding(
+                      padding: EdgeInsets.all(14),
+                      child: Text('Сохранить запись'),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),

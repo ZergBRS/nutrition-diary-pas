@@ -90,6 +90,7 @@ class LocalStore {
     String id,
     String body,
   ) async {
+    if (owner == Session.guest.owner) return;
     await tx.insert('outbox', {
       'owner': owner,
       'opId': const Uuid().v4(),
@@ -111,6 +112,14 @@ class LocalStore {
         await _queue(tx, owner, 'upsert', entry.id, body);
       });
   Future<void> delete(String owner, String id) => db.transaction((tx) async {
+    if (owner == Session.guest.owner) {
+      await tx.delete(
+        'entries',
+        where: 'owner=? AND id=?',
+        whereArgs: [owner, id],
+      );
+      return;
+    }
     await tx.update(
       'entries',
       {'deleted': 1},
@@ -169,26 +178,55 @@ class LocalStore {
         .where((r) => r['kind'] != 'goals')
         .map((r) => r['entity'] as String)
         .toSet();
-    await tx.rawDelete(
-      "DELETE FROM entries WHERE owner=? AND id NOT IN (SELECT entity FROM outbox WHERE owner=? AND kind<>'goals')",
-      [owner, owner],
+    // Compare against the current transaction, not a prior in-memory snapshot:
+    // the background worker or a local edit may have changed the store.
+    final rows = await tx.query(
+      'entries',
+      columns: ['id', 'payload', 'deleted'],
+      where: 'owner=?',
+      whereArgs: [owner],
     );
-    for (final e in remote.entries) {
-      if (!ids.contains(e.id)) {
-        await tx.insert('entries', {
-          'owner': owner,
-          'id': e.id,
-          'payload': jsonEncode(e.toJson()),
-          'deleted': 0,
-        }, conflictAlgorithm: ConflictAlgorithm.replace);
+    final remaining = {for (final row in rows) row['id'] as String: row};
+    final batch = tx.batch();
+    for (final entry in remote.entries) {
+      if (ids.contains(entry.id)) continue;
+      final existing = remaining.remove(entry.id);
+      final payload = jsonEncode(entry.toJson());
+      if (existing?['deleted'] == 0 && existing?['payload'] == payload) {
+        continue;
+      }
+      batch.insert('entries', {
+        'owner': owner,
+        'id': entry.id,
+        'payload': payload,
+        'deleted': 0,
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
+    }
+    for (final id in remaining.keys) {
+      if (!ids.contains(id)) {
+        batch.delete(
+          'entries',
+          where: 'owner=? AND id=?',
+          whereArgs: [owner, id],
+        );
       }
     }
     if (!dirty.any((r) => r['kind'] == 'goals')) {
-      await tx.insert('goals', {
-        'owner': owner,
-        'payload': jsonEncode(remote.goals.toJson()),
-      }, conflictAlgorithm: ConflictAlgorithm.replace);
+      final goals = await tx.query(
+        'goals',
+        columns: ['payload'],
+        where: 'owner=?',
+        whereArgs: [owner],
+      );
+      final payload = jsonEncode(remote.goals.toJson());
+      if (goals.isEmpty || goals.single['payload'] != payload) {
+        batch.insert('goals', {
+          'owner': owner,
+          'payload': payload,
+        }, conflictAlgorithm: ConflictAlgorithm.replace);
+      }
     }
+    if (batch.length > 0) await batch.commit(noResult: true);
   });
   Future<void> close() => db.close();
 }

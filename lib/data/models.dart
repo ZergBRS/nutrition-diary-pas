@@ -89,6 +89,15 @@ class Session {
     required this.email,
     required this.name,
   });
+  // Non-HTTP namespace: no real account can share this device-only diary.
+  static const guest = Session(
+    server: 'local:',
+    id: 'guest',
+    token: '',
+    name: 'Гость',
+    email: '',
+  );
+  bool get localOnly => server == guest.server;
   String get owner => '$server|$id';
   factory Session.fromJson(Map<String, dynamic> j) => Session(
     token: j['token'] as String,

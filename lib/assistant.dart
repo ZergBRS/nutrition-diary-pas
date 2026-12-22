@@ -5,6 +5,7 @@ Future<void> openAssistant(
   DiaryController c, {
   bool consult = false,
 }) async {
+  if (!c.canUseAI) return;
   final draft = await Navigator.push<FoodEntry>(
     context,
     MaterialPageRoute(builder: (_) => AssistantPage(c, consult)),
@@ -44,7 +45,7 @@ class _AssistantState extends State<AssistantPage> {
 
   double? get grams => double.tryParse(mass.text.trim().replaceAll(',', '.'));
   Future<void> run(String action, [ImageSource? source]) async {
-    if (busy) return;
+    if (busy || !widget.c.canUseAI) return;
     FocusScope.of(context).unfocus();
     setState(() {
       busy = true;
@@ -91,6 +92,7 @@ class _AssistantState extends State<AssistantPage> {
         }
         payload['text'] = name.text.trim();
       }
+      if (!mounted || widget.c.session != session || !widget.c.canUseAI) return;
       final data = await api.request(
         session.server,
         'POST',
@@ -98,13 +100,14 @@ class _AssistantState extends State<AssistantPage> {
         token: session.token,
         body: jsonEncode(payload),
       );
-      if (!mounted) return;
+      if (!mounted || widget.c.session != session || !widget.c.canUseAI) return;
       if (source != null) {
         name.text = data['name'];
       } else {
         result = data;
       }
     } on ApiException catch (e) {
+      if (mounted && e.code == 0) widget.c.markUnreachable();
       error = e.code == 0
           ? 'Нет ответа от сервера. Попробуйте ещё раз.'
           : e.message;
@@ -159,224 +162,285 @@ class _AssistantState extends State<AssistantPage> {
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final ask = widget.consult;
-    final valid = grams != null && grams! >= 0.1 && grams! <= 10000;
-    return Scaffold(
-      appBar: AppBar(title: Text(ask ? 'Советы ИИ' : 'Оценка порции')),
-      body: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 580),
-            child: ListView(
-              padding: const EdgeInsets.all(20),
-              children: [
-                Container(
-                  clipBehavior: Clip.antiAlias,
-                  decoration: BoxDecoration(
-                    color: ink,
-                    borderRadius: BorderRadius.circular(26),
-                  ),
-                  child: CustomPaint(
-                    painter: const _Waves(),
-                    child: Padding(
-                      padding: const EdgeInsets.all(22),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Icon(
-                            ask
-                                ? Icons.auto_awesome_rounded
-                                : Icons.center_focus_strong,
-                            color: mint,
-                            size: 32,
-                          ),
-                          const SizedBox(height: 14),
-                          Text(
-                            ask ? 'Что приготовим?' : 'Что на тарелке?',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 23,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            ask
-                                ? 'Спросите о рецепте или подаче. Ответ не изменит дневник.'
-                                : 'Выберите снимок или введите название блюда. Проверьте состав перед сохранением.',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              height: 1.4,
-                            ),
-                          ),
-                        ],
+  Widget photoControls() => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      _InputRow(
+        itemWidth: 134,
+        children: [
+          for (final source in [ImageSource.camera, ImageSource.gallery])
+            FilledButton.tonalIcon(
+              style: FilledButton.styleFrom(
+                minimumSize: const Size(0, 50),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 12,
+                ),
+              ),
+              onPressed: busy || !widget.c.canUseAI
+                  ? null
+                  : () => run('identify', source),
+              icon: Icon(
+                source == ImageSource.camera
+                    ? Icons.photo_camera_outlined
+                    : Icons.image_outlined,
+              ),
+              label: Text(source == ImageSource.camera ? 'Камера' : 'Галерея'),
+            ),
+        ],
+      ),
+      TextButton(
+        onPressed: busy ? null : example,
+        child: const Text(
+          'Демо без ИИ · каша 200 г',
+          textAlign: TextAlign.center,
+        ),
+      ),
+      if (image != null)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(20),
+            child: Image.file(
+              File(image!.path),
+              height: 150,
+              fit: BoxFit.cover,
+              semanticLabel: 'Выбранное фото блюда',
+            ),
+          ),
+        ),
+      const SizedBox(height: 4),
+    ],
+  );
+
+  Widget answer(bool ask) {
+    final colors = Theme.of(context).colorScheme;
+    return LiquidPanel(
+      radius: 24,
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Semantics(
+              liveRegion: true,
+              header: true,
+              child: Text(
+                ask
+                    ? 'Ответ ИИ'
+                    : sample
+                    ? 'Учебный пример'
+                    : 'Оценка ИИ на порцию',
+                style: TextStyle(
+                  color: colors.primary,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+            const SizedBox(height: 6),
+            if (!ask) ...[
+              Text(
+                '${formatNumber(portion("calories"))} ккал',
+                style: TextStyle(
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: -.7,
+                  fontSize: 30,
+                  color: colors.onSurface,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Wrap(
+                spacing: 16,
+                runSpacing: 4,
+                children: [
+                  for (final macro in [
+                    ('protein', 'Б', 'Белки'),
+                    ('fat', 'Ж', 'Жиры'),
+                    ('carbs', 'У', 'Углеводы'),
+                  ])
+                    Text(
+                      '${macro.$2} ${formatNumber(portion(macro.$1))} г',
+                      semanticsLabel:
+                          '${macro.$3} ${formatNumber(portion(macro.$1))} г',
+                      style: TextStyle(
+                        color: colors.onSurface,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
+                ],
+              ),
+              const Divider(height: 26),
+              for (final pair in [
+                ('fiber', 'Клетчатка', 'г'),
+                ('vitaminC', 'Витамин C', 'мг'),
+                ('iron', 'Железо', 'мг'),
+              ])
+                Text(
+                  '${pair.$2} · ${result![pair.$1] == null ? "нет оценки" : "${formatNumber(portion(pair.$1))} ${pair.$3}"}',
+                  style: TextStyle(
+                    color: colors.onSurfaceVariant,
+                    height: 1.55,
                   ),
                 ),
-                const SizedBox(height: 14),
-                Text(
-                  ask
-                      ? 'Вопрос будет отправлен в OpenAI через сервер приложения.'
-                      : 'При выборе фото снимок отправится в OpenAI через сервер приложения. Для расчёта передаётся название блюда.',
-                  style: const TextStyle(fontSize: 13, color: Colors.black54),
-                ),
-                const SizedBox(height: 16),
-                if (!ask) ...[
-                  Row(
-                    children: [
-                      Expanded(
-                        child: FilledButton.tonalIcon(
-                          onPressed: busy
-                              ? null
-                              : () => run('identify', ImageSource.camera),
-                          icon: const Icon(Icons.photo_camera_outlined),
-                          label: const Text('Камера'),
+              const SizedBox(height: 14),
+            ],
+            SelectableText(
+              result![ask ? 'answer' : 'advice'],
+              style: TextStyle(height: 1.5, color: colors.onSurface),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.c,
+    builder: (context, _) => _content(context),
+  );
+  Widget _content(BuildContext context) {
+    final ask = widget.consult;
+    final massValue = grams;
+    final valid = massValue != null && massValue >= 0.1 && massValue <= 10000;
+    final colors = Theme.of(context).colorScheme;
+    return LiquidPage(
+      child: Scaffold(
+        appBar: AppBar(title: Text(ask ? 'Советы ИИ' : 'Оценка порции')),
+        body: SafeArea(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 580),
+              child: ListView(
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
+                padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+                children: [
+                  if (!widget.c.canUseAI)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 14),
+                      child: Text(
+                        widget.c.aiNotice,
+                        style: TextStyle(color: colors.error),
+                      ),
+                    ),
+                  if (ask)
+                    const _FeatureIntro(
+                      'Что приготовим?',
+                      'Спросите о рецепте или подаче. Ответ не изменит дневник.',
+                      Icons.auto_awesome_rounded,
+                    )
+                  else
+                    const _FeatureIntro(
+                      'Что на тарелке?',
+                      'Выберите снимок или введите название блюда. Проверьте состав перед сохранением.',
+                      Icons.center_focus_strong,
+                    ),
+                  const SizedBox(height: 14),
+                  Text(
+                    ask
+                        ? 'Вопрос будет отправлен в OpenAI через сервер приложения.'
+                        : 'При выборе фото снимок отправится в OpenAI через сервер приложения. Для расчёта передаётся название блюда.',
+                    style: TextStyle(
+                      fontSize: 13,
+                      height: 1.4,
+                      color: colors.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                  if (!ask) photoControls(),
+                  TextField(
+                    controller: name,
+                    enabled: !busy,
+                    maxLength: ask ? 700 : 85,
+                    maxLines: ask ? 4 : 1,
+                    textCapitalization: TextCapitalization.sentences,
+                    textInputAction: ask
+                        ? TextInputAction.newline
+                        : TextInputAction.next,
+                    onChanged: (_) {
+                      if (result == null && !sample && error == null) return;
+                      setState(() {
+                        result = null;
+                        sample = false;
+                        error = null;
+                      });
+                    },
+                    decoration: InputDecoration(
+                      alignLabelWithHint: ask,
+                      labelText: ask ? 'Ваш вопрос' : 'Название блюда',
+                      hintText: ask
+                          ? 'Как приготовить рис с овощами?'
+                          : 'Например, каша на молоке',
+                    ),
+                  ),
+                  if (!ask)
+                    TextField(
+                      controller: mass,
+                      enabled: !busy,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      onChanged: (_) => setState(() {
+                        error = null;
+                      }),
+                      decoration: InputDecoration(
+                        labelText: 'Масса порции',
+                        suffixText: 'г',
+                        errorMaxLines: 2,
+                        errorText: mass.text.isNotEmpty && !valid
+                            ? 'Введите массу от 0,1 до 10 000 г'
+                            : null,
+                      ),
+                    ),
+                  const SizedBox(height: 15),
+                  if (error != null)
+                    Semantics(
+                      liveRegion: true,
+                      child: Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: Text(
+                          error!,
+                          style: TextStyle(color: colors.error),
                         ),
                       ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: FilledButton.tonalIcon(
-                          onPressed: busy
-                              ? null
-                              : () => run('identify', ImageSource.gallery),
-                          icon: const Icon(Icons.image_outlined),
-                          label: const Text('Галерея'),
+                    ),
+                  if (busy)
+                    LinearProgressIndicator(
+                      semanticsLabel: 'Ожидание ответа ИИ',
+                      borderRadius: BorderRadius.circular(8),
+                    )
+                  else if (result == null || ask)
+                    FilledButton(
+                      onPressed: !widget.c.canUseAI
+                          ? null
+                          : ask
+                          ? () => run('consult')
+                          : valid
+                          ? () => run('estimate')
+                          : null,
+                      child: Text(
+                        ask ? 'Спросить' : 'Подтвердить и рассчитать',
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  if (result != null && (ask || valid)) ...[
+                    if (ask) const SizedBox(height: 16),
+                    answer(ask),
+                    if (!ask) ...[
+                      const SizedBox(height: 12),
+                      FilledButton(
+                        onPressed: preview,
+                        child: const Text(
+                          'Проверить и выбрать приём пищи',
+                          textAlign: TextAlign.center,
                         ),
                       ),
                     ],
-                  ),
-                  TextButton(
-                    onPressed: busy ? null : example,
-                    child: const Text('Демо без ИИ · каша 200 г'),
-                  ),
-                  if (image != null)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 16),
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(18),
-                        child: Image.file(
-                          File(image!.path),
-                          height: 150,
-                          fit: BoxFit.cover,
-                        ),
-                      ),
-                    ),
-                ],
-                TextField(
-                  controller: name,
-                  enabled: !busy,
-                  maxLength: ask ? 700 : 85,
-                  maxLines: ask ? 3 : 1,
-                  onChanged: (_) => setState(() {
-                    result = null;
-                    sample = false;
-                    error = null;
-                  }),
-                  decoration: InputDecoration(
-                    labelText: ask ? 'Ваш вопрос' : 'Название блюда',
-                    hintText: ask
-                        ? 'Как приготовить рис с овощами?'
-                        : 'Например, каша на молоке',
-                  ),
-                ),
-                if (!ask)
-                  TextField(
-                    controller: mass,
-                    enabled: !busy,
-                    keyboardType: const TextInputType.numberWithOptions(
-                      decimal: true,
-                    ),
-                    onChanged: (_) => setState(() {
-                      error = null;
-                    }),
-                    decoration: InputDecoration(
-                      labelText: 'Масса порции',
-                      suffixText: 'г',
-                      errorText: mass.text.isNotEmpty && !valid
-                          ? 'Введите массу от 0,1 до 10 000 г'
-                          : null,
-                    ),
-                  ),
-                const SizedBox(height: 15),
-                if (error != null)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 12),
-                    child: Text(
-                      error!,
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.error,
-                      ),
-                    ),
-                  ),
-                if (busy)
-                  const LinearProgressIndicator()
-                else if (result == null || ask)
-                  FilledButton(
-                    onPressed: ask
-                        ? () => run('consult')
-                        : valid
-                        ? () => run('estimate')
-                        : null,
-                    child: Text(ask ? 'Спросить' : 'Подтвердить и рассчитать'),
-                  ),
-                if (result != null && (ask || valid)) ...[
-                  const SizedBox(height: 16),
-                  Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(18),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          if (!ask) ...[
-                            Text(
-                              sample ? 'Учебный пример' : 'Оценка ИИ на порцию',
-                              style: const TextStyle(
-                                color: green,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                            Text(
-                              '${formatNumber(portion("calories"))} ккал',
-                              style: const TextStyle(
-                                fontWeight: FontWeight.bold,
-                                fontSize: 26,
-                                color: ink,
-                              ),
-                            ),
-                            Text(
-                              'Б ${formatNumber(portion("protein"))} г   Ж ${formatNumber(portion("fat"))} г   У ${formatNumber(portion("carbs"))} г',
-                            ),
-                            const Divider(height: 25),
-                            for (final pair in [
-                              ('fiber', 'Клетчатка', 'г'),
-                              ('vitaminC', 'Витамин C', 'мг'),
-                              ('iron', 'Железо', 'мг'),
-                            ])
-                              Text(
-                                '${pair.$2} · ${result![pair.$1] == null ? "нет оценки" : "${formatNumber(portion(pair.$1))} ${pair.$3}"}',
-                              ),
-                            const SizedBox(height: 14),
-                          ],
-                          Text(
-                            result![ask ? 'answer' : 'advice'],
-                            style: const TextStyle(height: 1.5),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  if (!ask) ...[
-                    const SizedBox(height: 12),
-                    FilledButton(
-                      onPressed: preview,
-                      child: const Text('Проверить и выбрать приём пищи'),
-                    ),
                   ],
                 ],
-              ],
+              ),
             ),
           ),
         ),

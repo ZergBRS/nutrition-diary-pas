@@ -10,6 +10,7 @@ class SyncService {
     Session session, {
     bool Function()? isCurrent,
   }) async {
+    if (session.localOnly) return;
     final queued = await store.pending(session.owner);
     for (final op in queued) {
       if (isCurrent != null && !isCurrent()) {

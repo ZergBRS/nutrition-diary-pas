@@ -56,3 +56,14 @@ __pycache__/
 .env*
 *.jks
 *.keystore
+
+# Local mobile signing, provider configuration and demo storage
+*.mobileprovision
+*.p12
+*.p8
+*.pem
+google-services.json
+GoogleService-Info.plist
+*.db
+*.db-shm
+*.db-wal

@@ -18,6 +18,13 @@ class DiaryController extends ChangeNotifier with WidgetsBindingObserver {
   Session? session;
   (DateTime, DateTime)? statisticsRange;
   bool onboarding = false;
+  bool nativeGlass = false;
+  Future<void> setNativeGlass(bool enabled) async {
+    nativeGlass = enabled;
+    notifyListeners();
+    await store.setSetting('nativeGlass', enabled ? 'on' : 'off');
+  }
+
   Map<String, dynamic> profile = {};
   String get nickname =>
       profile['nickname'] as String? ??
@@ -51,11 +58,39 @@ class DiaryController extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> signInWithGoogle() async {
+    if (!_hasNetwork) throw const ApiException(0, 'Для входа нужен интернет.');
     final result = await googleLogin(api, server);
     if (result != null) await _activate(result.$1, result.$2);
   }
 
-  List<FoodEntry> entries = [];
+  // A reload replaces the snapshot. Sync/status notifications can reuse its index.
+  List<FoodEntry> _entries = const [];
+  Map<String, List<FoodEntry>>? _byDay;
+  List<String>? _dates;
+  List<FoodEntry> get entries => _entries;
+  set entries(List<FoodEntry> value) {
+    _entries = List.unmodifiable(value);
+    _byDay = null;
+    _dates = null;
+  }
+
+  Map<String, List<FoodEntry>> get entriesByDay => _byDay ??= _groupEntries();
+  List<String> get dates => _dates ??= List.unmodifiable(
+    entriesByDay.keys.toList()..sort((a, b) => b.compareTo(a)),
+  );
+
+  Map<String, List<FoodEntry>> _groupEntries() {
+    final days = <String, List<FoodEntry>>{};
+    for (final entry in entries) {
+      (days[entry.date] ??= []).add(entry);
+    }
+    return Map.unmodifiable(
+      days.map(
+        (date, items) => MapEntry(date, List<FoodEntry>.unmodifiable(items)),
+      ),
+    );
+  }
+
   Goals goals = const Goals();
   int pending = 0, tab = 0;
   String selectedDate = dateKey(DateTime.now());
@@ -80,27 +115,94 @@ class DiaryController extends ChangeNotifier with WidgetsBindingObserver {
             : 'http://127.0.0.1:3001/');
     selectedDate = await store.setting('date') ?? selectedDate;
     tab = int.tryParse(await store.setting('tab') ?? '') ?? 0;
+    if (Platform.isIOS) {
+      nativeGlass = await store.setting('nativeGlass') == 'on';
+    }
     session = await credentials.read();
     await _profileFor(session);
     await reload();
     WidgetsBinding.instance.addObserver(this);
-    _network = Connectivity().onConnectivityChanged.listen((results) {
-      _hasNetwork = !results.contains(ConnectivityResult.none);
-      if (!_hasNetwork) {
-        final ws = _socket;
-        _socket = null;
-        unawaited(ws?.close());
-        realtime = false;
-        _reconnect?.cancel();
-        notifyListeners();
-        return;
-      }
-      if (active && session != null) {
-        unawaited(sync());
-        _connect();
-      }
-    });
+    await _checkNetwork();
+    _network = Connectivity().onConnectivityChanged.listen(
+      (results) => updateConnection(!results.contains(ConnectivityResult.none)),
+      onError:
+          (Object _) {}, // Real requests still detect an unreachable server.
+    );
     _start();
+  }
+
+  bool _serverUnavailable = false, _expired = false;
+  bool get localOnly => session?.localOnly ?? false;
+  bool get hasNetwork => _hasNetwork;
+  bool get canUseAI =>
+      session != null &&
+      !localOnly &&
+      _hasNetwork &&
+      !_serverUnavailable &&
+      !_expired;
+  String get aiNotice => localOnly
+      ? 'Для фото и советов ИИ подключитесь к интернету и войдите в аккаунт.'
+      : !_hasNetwork
+      ? 'Для фото и советов ИИ нужен интернет.'
+      : _expired
+      ? 'Для работы с ИИ войдите в аккаунт снова.'
+      : 'Нет связи с сервером. Фото и советы ИИ временно недоступны.';
+  String get displayStatus => localOnly
+      ? 'Только на устройстве'
+      : !_hasNetwork
+      ? 'Без сети · данные на устройстве'
+      : _expired
+      ? 'Войдите в аккаунт снова'
+      : _serverUnavailable
+      ? 'Сервер недоступен'
+      : status;
+
+  Future<void> _checkNetwork() async {
+    try {
+      final result = await Connectivity().checkConnectivity();
+      _hasNetwork = !result.contains(ConnectivityResult.none);
+    } catch (_) {
+      // Don't block local startup if the platform cannot report connectivity.
+    }
+  }
+
+  void updateConnection(bool connected) {
+    _hasNetwork = connected;
+    if (!connected) {
+      _stop();
+    } else if (active && session != null && !localOnly) {
+      _start();
+    }
+    notifyListeners();
+  }
+
+  void markUnreachable() {
+    _serverUnavailable = true;
+    notifyListeners();
+  }
+
+  Future<void> openGuest() async {
+    if (session != null) return;
+    await _activate(Session.guest, false);
+  }
+
+  // Retain the day index and statistics cache after a no-op refresh.
+  bool _sameEntries(List<FoodEntry> next) {
+    if (next.length != entries.length) return false;
+    for (int i = 0; i < next.length; i++) {
+      final a = entries[i], b = next[i];
+      if (a.id != b.id ||
+          a.name != b.name ||
+          a.meal != b.meal ||
+          a.date != b.date ||
+          a.calories != b.calories ||
+          a.protein != b.protein ||
+          a.fat != b.fat ||
+          a.carbs != b.carbs) {
+        return false;
+      }
+    }
+    return true;
   }
 
   Future<void> reload() async {
@@ -113,8 +215,14 @@ class DiaryController extends ChangeNotifier with WidgetsBindingObserver {
       final data = await store.read(s.owner);
       final queue = await store.pending(s.owner);
       if (session != s) return;
-      entries = data.entries;
-      goals = data.goals;
+      if (!_sameEntries(data.entries)) entries = data.entries;
+      final next = data.goals;
+      if (goals.calories != next.calories ||
+          goals.protein != next.protein ||
+          goals.fat != next.fat ||
+          goals.carbs != next.carbs) {
+        goals = next;
+      }
       pending = queue.length;
     }
     notifyListeners();
@@ -126,6 +234,7 @@ class DiaryController extends ChangeNotifier with WidgetsBindingObserver {
     String name,
     bool register,
   ) async {
+    if (!_hasNetwork) throw const ApiException(0, 'Для входа нужен интернет.');
     final s = await api.authenticate(server, email, password, name, register);
     await _activate(s, register);
   }
@@ -137,9 +246,10 @@ class DiaryController extends ChangeNotifier with WidgetsBindingObserver {
     tab = 0;
     selectedDate = dateKey(DateTime.now());
     session = s;
+    _serverUnavailable = false;
+    _expired = false;
     await reload();
     _start();
-    unawaited(sync());
   }
 
   Future<void> logout() async {
@@ -151,7 +261,7 @@ class DiaryController extends ChangeNotifier with WidgetsBindingObserver {
     _stop();
     status = 'Готово к работе';
     await reload();
-    if (old != null) {
+    if (old != null && !old.localOnly && _hasNetwork) {
       unawaited(
         api
             .request(old.server, 'DELETE', 'auth/logout', token: old.token)
@@ -208,6 +318,7 @@ class DiaryController extends ChangeNotifier with WidgetsBindingObserver {
     await reload();
     status = 'Сохранено на устройстве';
     notifyListeners();
+    if (localOnly) return;
     // A scheduler failure must never roll back the already committed local edit.
     try {
       await scheduleSync();
@@ -218,7 +329,7 @@ class DiaryController extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> sync() {
-    if (session == null) return Future.value();
+    if (session == null || localOnly || !_hasNetwork) return Future.value();
     if (_flight != null) {
       _again = true;
       return _flight!;
@@ -230,7 +341,7 @@ class DiaryController extends ChangeNotifier with WidgetsBindingObserver {
         do {
           _again = false;
           final s = session;
-          if (s == null) break;
+          if (s == null || s.localOnly || !_hasNetwork) break;
           syncing = true;
           status = 'Синхронизация…';
           notifyListeners();
@@ -238,13 +349,21 @@ class DiaryController extends ChangeNotifier with WidgetsBindingObserver {
             await SyncService(
               store,
               api,
-            ).synchronize(s, isCurrent: () => session == s);
+            ).synchronize(s, isCurrent: () => session == s && _hasNetwork);
             if (session == s) {
+              _serverUnavailable = false;
+              _expired = false;
               await reload();
-              status = 'Все изменения синхронизированы';
+              if (session == s) {
+                status = pending == 0
+                    ? 'Все изменения синхронизированы'
+                    : 'Сохранено на устройстве';
+              }
             }
           } on ApiException catch (e) {
             if (session == s) {
+              _serverUnavailable = e.code == 0;
+              _expired = e.code == 401;
               status = e.code == 401
                   ? 'Сессия истекла. Выйдите и войдите снова'
                   : e.message;
@@ -271,12 +390,19 @@ class DiaryController extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   void _start() {
-    if (session == null || !active) return;
+    if (session == null || localOnly || !active || !_hasNetwork) return;
     _poll?.cancel();
-    _poll = Timer.periodic(
-      const Duration(seconds: 15),
-      (_) => unawaited(sync()),
-    );
+    _poll = Timer.periodic(const Duration(seconds: 15), (timer) {
+      // The live channel already reports changes. Keep a two-minute
+      // reconciliation and the short retry interval for pending/offline work.
+      if (!realtime ||
+          pending != 0 ||
+          _serverUnavailable ||
+          _expired ||
+          timer.tick % 8 == 0) {
+        unawaited(sync());
+      }
+    });
     _connect();
     unawaited(sync());
   }
@@ -284,7 +410,8 @@ class DiaryController extends ChangeNotifier with WidgetsBindingObserver {
   bool _connecting = false;
   bool _hasNetwork = true;
   Future<void> _connect() async {
-    if (_connecting ||
+    if (localOnly ||
+        _connecting ||
         _socket != null ||
         !active ||
         !_hasNetwork ||
@@ -292,6 +419,7 @@ class DiaryController extends ChangeNotifier with WidgetsBindingObserver {
       return;
     }
     _connecting = true;
+    final reconnecting = _attempt > 0;
     final s = session!;
     try {
       final uri = Uri.parse(s.server)
@@ -310,7 +438,6 @@ class DiaryController extends ChangeNotifier with WidgetsBindingObserver {
       realtime = true;
       _attempt = 0;
       _reconnect?.cancel();
-      notifyListeners();
       ws.listen(
         (event) {
           try {
@@ -325,6 +452,7 @@ class DiaryController extends ChangeNotifier with WidgetsBindingObserver {
         onDone: () => _disconnected(ws),
         onError: (Object error) => _disconnected(ws),
       );
+      if (reconnecting) unawaited(sync());
     } catch (_) {
       _retry();
     } finally {
@@ -336,7 +464,6 @@ class DiaryController extends ChangeNotifier with WidgetsBindingObserver {
     if (_socket != ws) return;
     _socket = null;
     realtime = false;
-    notifyListeners();
     _retry();
   }
 
@@ -363,15 +490,23 @@ class DiaryController extends ChangeNotifier with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     active = state == AppLifecycleState.resumed;
     if (active) {
-      _start();
+      unawaited(_resumeNetwork());
       unawaited(reload());
     } else {
       _stop();
     }
   }
 
+  bool _disposed = false;
+  Future<void> _resumeNetwork() async {
+    await _checkNetwork();
+    if (!_disposed && active) updateConnection(_hasNetwork);
+  }
+
   @override
   void dispose() {
+    _disposed = true;
+    active = false;
     _stop();
     _network?.cancel();
     WidgetsBinding.instance.removeObserver(this);

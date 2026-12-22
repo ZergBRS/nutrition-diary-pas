@@ -1,5 +1,109 @@
 part of 'ui.dart';
 
+class _FeatureIntro extends StatelessWidget {
+  const _FeatureIntro(this.title, this.description, this.icon);
+
+  final String title;
+  final String description;
+  final IconData icon;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return LiquidPanel(
+      radius: 24,
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                if (MediaQuery.textScalerOf(context).scale(22) < 30) ...[
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: const LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [Color(0xff267567), Color(0xff083b37)],
+                      ),
+                      border: Border.all(color: Colors.white30),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.all(10),
+                      child: Icon(
+                        icon,
+                        size: 23,
+                        color: const Color(0xffcbfa79),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                ],
+                Expanded(
+                  child: Semantics(
+                    header: true,
+                    child: Text(
+                      title,
+                      style: TextStyle(
+                        color: colors.onSurface,
+                        fontSize: 22,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: -.5,
+                        height: 1.15,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Text(
+              description,
+              style: TextStyle(
+                color: colors.onSurfaceVariant,
+                fontSize: 15,
+                height: 1.4,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// Keep related controls side by side only when their labels have room.
+class _InputRow extends StatelessWidget {
+  const _InputRow({required this.itemWidth, required this.children});
+  final double itemWidth;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final scale = MediaQuery.textScalerOf(context).scale(16) / 16;
+    return LayoutBuilder(
+      builder: (context, bounds) {
+        const gap = 8.0;
+        if (bounds.maxWidth <
+            itemWidth * scale * children.length + gap * (children.length - 1)) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: gap,
+            children: children,
+          );
+        }
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: gap,
+          children: [for (final child in children) Expanded(child: child)],
+        );
+      },
+    );
+  }
+}
+
 class WelcomePage extends StatefulWidget {
   final DiaryController c;
   final bool editing;
@@ -182,8 +286,14 @@ class _WelcomeState extends State<WelcomePage> {
       controller: ctrl,
       key: ValueKey(label),
       keyboardType: TextInputType.numberWithOptions(decimal: ctrl != age),
-      textInputAction: TextInputAction.next,
-      decoration: InputDecoration(labelText: label, suffixText: unit),
+      textInputAction: ctrl == weight || ctrl == values.last
+          ? TextInputAction.done
+          : TextInputAction.next,
+      decoration: InputDecoration(
+        labelText: label,
+        suffixText: unit,
+        errorMaxLines: 3,
+      ),
       validator: (v) {
         if (ctrl == age && int.tryParse(v!.trim()) == null) {
           return 'Возраст в полных годах';
@@ -197,8 +307,8 @@ class _WelcomeState extends State<WelcomePage> {
     padding: const EdgeInsets.only(top: 18, bottom: 10),
     child: Text(
       label,
-      style: const TextStyle(
-        color: ink,
+      style: TextStyle(
+        color: Theme.of(context).colorScheme.onSurface,
         fontSize: 18,
         fontWeight: FontWeight.w700,
       ),
@@ -206,34 +316,59 @@ class _WelcomeState extends State<WelcomePage> {
   );
   Widget option(int index, String title, String description, IconData icon) {
     final selected = daily == index;
+    final colors = Theme.of(context).colorScheme;
+    final shape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(20),
+      side: BorderSide(
+        color: selected ? colors.primary : colors.outlineVariant,
+      ),
+    );
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Semantics(
         selected: selected,
         button: true,
         child: Material(
-          color: selected ? const Color(0xffe1f4e7) : Colors.white,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(20),
-            side: BorderSide(color: selected ? green : Colors.transparent),
-          ),
+          color: selected
+              ? colors.primaryContainer.withValues(alpha: .8)
+              : colors.surface.withValues(alpha: .64),
+          shape: shape,
           child: ListTile(
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(20),
+            shape: shape,
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 14,
+              vertical: 4,
             ),
+            minLeadingWidth: 24,
+            horizontalTitleGap: 12,
             onTap: () => setState(() {
               daily = index;
               error = null;
             }),
-            leading: Icon(icon, color: green),
+            leading: Icon(
+              icon,
+              color: selected ? colors.onPrimaryContainer : colors.primary,
+            ),
             title: Text(
               title,
-              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+              style: TextStyle(
+                color: selected ? colors.onPrimaryContainer : colors.onSurface,
+                fontSize: 16,
+                fontWeight: FontWeight.w600,
+              ),
             ),
-            subtitle: Text(description, style: const TextStyle(fontSize: 13)),
+            subtitle: Text(
+              description,
+              style: TextStyle(
+                color: selected
+                    ? colors.onPrimaryContainer
+                    : colors.onSurfaceVariant,
+                fontSize: 13,
+              ),
+            ),
             trailing: Icon(
               selected ? Icons.check_circle : Icons.radio_button_unchecked,
-              color: selected ? green : Colors.black26,
+              color: selected ? colors.onPrimaryContainer : colors.outline,
             ),
           ),
         ),
@@ -241,22 +376,32 @@ class _WelcomeState extends State<WelcomePage> {
     );
   }
 
-  Widget choice(
-    List<String> labels,
-    int? selection,
-    ValueChanged<int> update,
-  ) => Row(
-    children: [
-      for (int i = 0; i < labels.length; i++) ...[
-        if (i != 0) const SizedBox(width: 8),
-        Expanded(
-          child: Semantics(
+  Widget choice(List<String> labels, int? selection, ValueChanged<int> update) {
+    final colors = Theme.of(context).colorScheme;
+    return _InputRow(
+      itemWidth: 90,
+      children: [
+        for (int i = 0; i < labels.length; i++)
+          Semantics(
             selected: selection == i,
             child: FilledButton(
               style: FilledButton.styleFrom(
-                backgroundColor: selection == i ? ink : Colors.white,
-                foregroundColor: selection == i ? Colors.white : ink,
-                padding: const EdgeInsets.symmetric(horizontal: 6),
+                backgroundColor: selection == i
+                    ? colors.primary
+                    : colors.surface.withValues(alpha: .68),
+                foregroundColor: selection == i
+                    ? colors.onPrimary
+                    : colors.onSurface,
+                side: BorderSide(
+                  color: selection == i
+                      ? colors.primary
+                      : colors.outlineVariant,
+                ),
+                minimumSize: const Size(0, 48),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 6,
+                  vertical: 10,
+                ),
               ),
               onPressed: () => setState(() {
                 update(i);
@@ -265,10 +410,10 @@ class _WelcomeState extends State<WelcomePage> {
               child: Text(labels[i], textAlign: TextAlign.center),
             ),
           ),
-        ),
       ],
-    ],
-  );
+    );
+  }
+
   Widget hero() {
     final title = [
       widget.editing ? 'Ваш профиль' : 'Добро пожаловать!',
@@ -282,52 +427,15 @@ class _WelcomeState extends State<WelcomePage> {
       'На один день для поддержания веса. Можно изменить любое значение.',
       'Укажите цель на день. Анкета для этого не нужна.',
     ][step];
-    return Container(
-      clipBehavior: Clip.antiAlias,
-      decoration: BoxDecoration(
-        color: ink,
-        borderRadius: BorderRadius.circular(26),
-      ),
-      child: CustomPaint(
-        painter: const _Waves(),
-        child: Padding(
-          padding: const EdgeInsets.all(21),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Icon(
-                [
-                  Icons.spa_rounded,
-                  Icons.directions_walk,
-                  Icons.track_changes_rounded,
-                  Icons.tune_rounded,
-                ][step],
-                color: mint,
-                size: 30,
-              ),
-              const SizedBox(height: 12),
-              Text(
-                title,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 24,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: -.6,
-                ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                desc,
-                style: const TextStyle(
-                  color: Colors.white,
-                  height: 1.35,
-                  fontSize: 14,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
+    return _FeatureIntro(
+      title,
+      desc,
+      const [
+        Icons.spa_rounded,
+        Icons.directions_walk,
+        Icons.track_changes_rounded,
+        Icons.tune_rounded,
+      ][step],
     );
   }
 
@@ -348,6 +456,7 @@ class _WelcomeState extends State<WelcomePage> {
     TextFormField(
       key: const Key('first-name'),
       controller: name,
+      textInputAction: TextInputAction.next,
       textCapitalization: TextCapitalization.words,
       maxLength: 32,
       decoration: const InputDecoration(
@@ -362,12 +471,11 @@ class _WelcomeState extends State<WelcomePage> {
     const SizedBox(height: 16),
     field('Возраст', age, 'лет', 19, 78),
     const SizedBox(height: 12),
-    Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    _InputRow(
+      itemWidth: 126,
       children: [
-        Expanded(child: field('Рост', height, 'см', 120, 230)),
-        const SizedBox(width: 10),
-        Expanded(child: field('Вес', weight, 'кг', 35, 250)),
+        field('Рост', height, 'см', 120, 230),
+        field('Вес', weight, 'кг', 35, 250),
       ],
     ),
     const SizedBox(height: 16),
@@ -376,12 +484,22 @@ class _WelcomeState extends State<WelcomePage> {
       style: TextStyle(height: 1.4, fontSize: 13),
     ),
     const SizedBox(height: 10),
-    const Text(
+    Text(
       'Имя остаётся на устройстве. Параметры используются в памяти телефона и сохраняются только по вашему выбору. На сервер дневника отправятся выбранные нормы КБЖУ.',
-      style: TextStyle(color: Colors.black54, fontSize: 13, height: 1.4),
+      style: TextStyle(
+        color: Theme.of(context).colorScheme.onSurfaceVariant,
+        fontSize: 13,
+        height: 1.4,
+      ),
     ),
     if (widget.editing && c.profile.isNotEmpty)
-      TextButton(onPressed: forget, child: const Text('Удалить данные анкеты')),
+      TextButton(
+        onPressed: busy ? null : forget,
+        style: TextButton.styleFrom(
+          foregroundColor: Theme.of(context).colorScheme.error,
+        ),
+        child: const Text('Удалить данные анкеты'),
+      ),
   ];
   List<Widget> activity() => [
     heading('Чем занят ваш день?'),
@@ -427,6 +545,7 @@ class _WelcomeState extends State<WelcomePage> {
   ];
   List<Widget> review() {
     final p = plan!, g = p.goals;
+    final colors = Theme.of(context).colorScheme;
     final tips = [
       'Когда день проходит за компьютером, заранее выберите время для обеда. Держите под рукой воду и простой перекус, например фрукт.',
       'Для долгого дня на ногах подготовьте перекус, который удобно взять с собой, например йогурт и фрукт.',
@@ -434,7 +553,8 @@ class _WelcomeState extends State<WelcomePage> {
     ];
     return [
       const SizedBox(height: 14),
-      Card(
+      LiquidPanel(
+        radius: 24,
         child: Padding(
           padding: const EdgeInsets.all(18),
           child: Column(
@@ -442,9 +562,9 @@ class _WelcomeState extends State<WelcomePage> {
             children: [
               Text(
                 '${formatNumber(g.calories)} ккал',
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 34,
-                  color: ink,
+                  color: colors.onSurface,
                   fontWeight: FontWeight.w800,
                 ),
               ),
@@ -478,28 +598,33 @@ class _WelcomeState extends State<WelcomePage> {
                 ),
               ),
               const SizedBox(height: 12),
-              Row(
+              _InputRow(
+                itemWidth: 72,
                 children: [
                   for (final v in [
                     ('Белки', g.protein),
                     ('Жиры', g.fat),
                     ('Углеводы', g.carbs),
                   ])
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(v.$1, style: const TextStyle(fontSize: 13)),
-                          Text(
-                            '${formatNumber(v.$2)} г',
-                            style: const TextStyle(
-                              color: ink,
-                              fontSize: 19,
-                              fontWeight: FontWeight.bold,
-                            ),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          v.$1,
+                          style: TextStyle(
+                            color: colors.onSurfaceVariant,
+                            fontSize: 13,
                           ),
-                        ],
-                      ),
+                        ),
+                        Text(
+                          '${formatNumber(v.$2)} г',
+                          style: TextStyle(
+                            color: colors.onSurface,
+                            fontSize: 19,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ],
                     ),
                 ],
               ),
@@ -557,134 +682,149 @@ class _WelcomeState extends State<WelcomePage> {
       ),
     const Text('Значения можно поменять позже в меню «Дневные нормы».'),
   ];
+
+  Widget actions() => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      if (error != null)
+        Semantics(
+          liveRegion: true,
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(
+              error!,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+          ),
+        ),
+      FilledButton(
+        key: const Key('setup-next'),
+        onPressed: busy ? null : next,
+        child: Text(
+          busy
+              ? 'Сохраняем…'
+              : const [
+                  'Продолжить',
+                  'Рассчитать',
+                  'Сохранить нормы',
+                  'Сохранить нормы',
+                ][step],
+          textAlign: TextAlign.center,
+        ),
+      ),
+      if (step != 3)
+        TextButton(
+          onPressed: busy ? null : manual,
+          child: Text(
+            step == 2 ? 'Изменить вручную' : 'Ввести нормы вручную',
+            textAlign: TextAlign.center,
+          ),
+        ),
+    ],
+  );
+
+  Widget content(BuildContext context, BoxConstraints size) {
+    final colors = Theme.of(context).colorScheme;
+    // Leave enough space to scroll the inputs above a landscape keyboard.
+    final inlineActions =
+        size.maxHeight < 320 || MediaQuery.textScalerOf(context).scale(16) > 22;
+    return Column(
+      children: [
+        if (step < 3)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            child: LinearProgressIndicator(
+              value: (step + 1) / 3,
+              borderRadius: BorderRadius.circular(8),
+              minHeight: 4,
+              color: colors.primary,
+              backgroundColor: colors.primary.withValues(alpha: .14),
+            ),
+          ),
+        Expanded(
+          child: SingleChildScrollView(
+            controller: scroll,
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
+            child: Form(
+              key: form,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  hero(),
+                  ...switch (step) {
+                    0 => personal(),
+                    1 => activity(),
+                    2 => review(),
+                    _ => custom(),
+                  },
+                  if (step == 2 ||
+                      step == 3 &&
+                          (manualFrom == 2 || c.profile.containsKey('age')))
+                    SwitchListTile.adaptive(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Запомнить анкету'),
+                      subtitle: const Text(
+                        'Только на этом устройстве. Удалить можно в профиле.',
+                      ),
+                      value: remember,
+                      onChanged: (v) => setState(() => remember = v),
+                    ),
+                  if (inlineActions) ...[const SizedBox(height: 16), actions()],
+                ],
+              ),
+            ),
+          ),
+        ),
+        if (!inlineActions)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+            child: actions(),
+          ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final back = step > 0;
-    return Scaffold(
-      appBar: AppBar(
-        automaticallyImplyLeading: false,
-        leading: back || widget.editing
-            ? IconButton(
-                onPressed: busy
-                    ? null
-                    : () {
-                        if (back) {
-                          go(step == 3 ? manualFrom : step - 1);
-                        } else {
-                          Navigator.pop(context);
-                        }
-                      },
-                icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 19),
-              )
-            : null,
-        title: Text(
-          step == 3 ? 'Вручную' : 'Шаг ${step + 1} из 3',
-          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+    return LiquidPage(
+      child: Scaffold(
+        appBar: AppBar(
+          automaticallyImplyLeading: false,
+          leading: back || widget.editing
+              ? IconButton(
+                  tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+                  onPressed: busy
+                      ? null
+                      : () {
+                          if (back) {
+                            go(step == 3 ? manualFrom : step - 1);
+                          } else {
+                            Navigator.pop(context);
+                          }
+                        },
+                  icon: const BackButtonIcon(),
+                )
+              : null,
+          title: Text(
+            step == 3 ? 'Вручную' : 'Шаг ${step + 1} из 3',
+            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+          ),
+          actions: [
+            if (!widget.editing)
+              TextButton(
+                key: const Key('skip-welcome'),
+                onPressed: busy ? null : () => save(null, {}),
+                child: const Text('Позже'),
+              ),
+          ],
         ),
-        actions: [
-          if (!widget.editing)
-            TextButton(
-              key: const Key('skip-welcome'),
-              onPressed: busy ? null : () => save(null, {}),
-              child: const Text('Позже'),
-            ),
-        ],
-      ),
-      body: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 560),
-            child: Column(
-              children: [
-                if (step < 3)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 21),
-                    child: LinearProgressIndicator(
-                      value: (step + 1) / 3,
-                      borderRadius: BorderRadius.circular(8),
-                      minHeight: 5,
-                      color: green,
-                      backgroundColor: const Color(0xffdce7df),
-                    ),
-                  ),
-                Expanded(
-                  child: SingleChildScrollView(
-                    controller: scroll,
-                    keyboardDismissBehavior:
-                        ScrollViewKeyboardDismissBehavior.onDrag,
-                    padding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
-                    child: Form(
-                      key: form,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          hero(),
-                          ...switch (step) {
-                            0 => personal(),
-                            1 => activity(),
-                            2 => review(),
-                            _ => custom(),
-                          },
-                          if (step == 2 ||
-                              step == 3 &&
-                                  (manualFrom == 2 ||
-                                      c.profile.containsKey('age')))
-                            SwitchListTile.adaptive(
-                              contentPadding: EdgeInsets.zero,
-                              title: const Text('Запомнить анкету'),
-                              subtitle: const Text(
-                                'Только на этом устройстве. Удалить можно в профиле.',
-                              ),
-                              value: remember,
-                              onChanged: (v) => setState(() => remember = v),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-                if (error != null)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 20),
-                    child: Text(
-                      error!,
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.error,
-                      ),
-                    ),
-                  ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      FilledButton(
-                        key: const Key('setup-next'),
-                        onPressed: busy ? null : next,
-                        child: Text(
-                          busy
-                              ? 'Сохраняем…'
-                              : [
-                                  'Продолжить',
-                                  'Рассчитать',
-                                  'Сохранить нормы',
-                                  'Сохранить нормы',
-                                ][step],
-                        ),
-                      ),
-                      if (step != 3)
-                        TextButton(
-                          onPressed: busy ? null : manual,
-                          child: Text(
-                            step == 2
-                                ? 'Изменить вручную'
-                                : 'Ввести нормы вручную',
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-              ],
+        body: SafeArea(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 560),
+              child: LayoutBuilder(builder: content),
             ),
           ),
         ),
